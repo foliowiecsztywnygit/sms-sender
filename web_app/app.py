@@ -14,6 +14,7 @@ Funkcje Samograja:
 - Wszystkie parametry zmieniane na żywo w trakcie działania maszyny bez konieczności restartu
 """
 
+import asyncio
 import csv
 import io
 import json
@@ -36,7 +37,7 @@ from requests.auth import HTTPBasicAuth
 # ──────────────────────────────────────────────
 # STali I KONFIGURACJA PODSTAWOWA
 # ──────────────────────────────────────────────
-API_URL = os.environ.get("SMSGATE_API_URL", "https://smsgate-api.brosystems.pl/api/3rdparty/v1/messages")
+API_URL = os.environ.get("SMSGATE_API_URL", "https://hcaved3nfubzkldp1bhla2xd.51.68.130.22.sslip.io/api/3rdparty/v1/messages")
 
 try:
     PL_TZ = ZoneInfo("Europe/Warsaw")
@@ -229,11 +230,13 @@ DATA_DIR = Path(os.getenv("DATA_DIR", Path(__file__).resolve().parent / "data"))
 DATA_DIR.mkdir(parents=True, exist_ok=True)
 STATE_FILE = DATA_DIR / "sms_state.json"
 SENT_NUMBERS_FILE = DATA_DIR / "sent_numbers.json"
+BLACKLIST_FILE = DATA_DIR / "blacklist.json"
 OUTBOUND_SMS_LOG_FILE = DATA_DIR / "outbound_cold_sms.jsonl"
 AUTOMATION_BACKEND_URL = os.environ.get(
     "AUTOMATION_BACKEND_URL",
     "http://brosystems-automation-backend:8000",
 ).rstrip("/")
+BLACKLIST_SYNC_INTERVAL_SEC = 120.0
 
 
 def record_outbound_cold_sms_context(
@@ -265,8 +268,9 @@ def record_outbound_cold_sms_context(
     def _notify_backend() -> None:
         for base_u in (
             AUTOMATION_BACKEND_URL,
-            "https://brosystems.pl/podglad",
             "https://demo.brosystems.pl",
+            "https://x034m4d12xe0ew1maz754kld.51.68.130.22.sslip.io",
+            "http://51.68.130.22:3080",
             "http://127.0.0.1:8000",
         ):
             if not base_u:
@@ -329,6 +333,8 @@ state = {
 }
 
 sent_numbers_set: set[str] = set()
+blacklist_set: set[str] = set()
+blacklist_meta: dict[str, dict] = {}
 
 worker_thread: threading.Thread | None = None
 stop_event = threading.Event()
@@ -352,10 +358,18 @@ def load_sent_numbers():
         return
     try:
         data = json.loads(SENT_NUMBERS_FILE.read_text(encoding="utf-8"))
-        if isinstance(data, list):
-            sent_numbers_set = set(str(x) for x in data)
-        elif isinstance(data, dict) and "numbers" in data:
-            sent_numbers_set = set(str(x) for x in data["numbers"])
+        raw_list = (
+            data
+            if isinstance(data, list)
+            else (data.get("numbers", []) if isinstance(data, dict) else [])
+        )
+        loaded: set[str] = set()
+        for x in raw_list:
+            s = str(x).strip()
+            norm = normalize_blacklist_phone(s) or s
+            if norm:
+                loaded.add(norm)
+        sent_numbers_set = loaded
     except Exception as e:
         print(f"Błąd odczytu sent_numbers.json: {e}")
 
@@ -398,8 +412,10 @@ def save_state():
 
 def load_state():
     load_sent_numbers()
+    load_blacklist()
     if not STATE_FILE.exists():
         state["stats_date"] = now_pl().strftime("%Y-%m-%d")
+        scrub_blacklisted_from_queue()
         return
     try:
         s = json.loads(STATE_FILE.read_text(encoding="utf-8"))
@@ -449,8 +465,9 @@ def load_state():
             if state["sent_total_all_time"] < len(sent_numbers_set):
                 state["sent_total_all_time"] = len(sent_numbers_set)
 
+            scrub_blacklisted_from_queue()
             q_len = len([l for l in state["csv_queue"].splitlines() if l.strip()])
-            _log(f"🔄 Wczytano stan systemu (W kolejce: {q_len} leadów | Status: {state['status']})")
+            _log(f"🔄 Wczytano stan systemu (W kolejce: {q_len} leadów | Blacklista: {len(blacklist_set)} | Status: {state['status']})")
             if saved_tpl_ver < TEMPLATES_VERSION:
                 save_state()
     except Exception as e:
@@ -473,6 +490,242 @@ def extract_phone(row_text: str) -> str | None:
             elif len(digits) == 9:
                 return f"+48{digits}"
     return None
+
+
+def normalize_blacklist_phone(raw: str) -> str:
+    s = str(raw or "").strip()
+    if not s:
+        return ""
+    pl = extract_phone(s)
+    if pl:
+        return pl
+    compact = re.sub(r"[\s\-()]+", "", s)
+    if compact.startswith("00"):
+        compact = "+" + compact[2:]
+    if re.match(r"^\+\d{9,15}$", compact):
+        return compact
+    if re.match(r"^48\d{9}$", compact):
+        return f"+{compact}"
+    if re.match(r"^\d{9}$", compact):
+        return f"+48{compact}"
+    return ""
+
+
+def load_blacklist():
+    global blacklist_set, blacklist_meta
+    if not BLACKLIST_FILE.exists():
+        blacklist_set = set()
+        blacklist_meta = {}
+        return
+    try:
+        data = json.loads(BLACKLIST_FILE.read_text(encoding="utf-8"))
+        loaded_set: set[str] = set()
+        loaded_meta: dict[str, dict] = {}
+        raw_items = []
+        if isinstance(data, dict):
+            if isinstance(data.get("items"), list):
+                raw_items = data["items"]
+            elif isinstance(data.get("numbers"), list):
+                raw_items = [{"phone": p} for p in data["numbers"]]
+        elif isinstance(data, list):
+            raw_items = data
+
+        for item in raw_items:
+            if isinstance(item, dict):
+                norm = normalize_blacklist_phone(str(item.get("phone") or ""))
+                if not norm:
+                    continue
+                loaded_set.add(norm)
+                loaded_meta[norm] = {
+                    "phone": norm,
+                    "reason": str(item.get("reason") or "Blacklista").strip(),
+                    "source": str(item.get("source") or "saved").strip(),
+                    "last_message": str(item.get("last_message") or "").strip(),
+                    "added_at": str(item.get("added_at") or "").strip(),
+                }
+            else:
+                norm = normalize_blacklist_phone(str(item or ""))
+                if norm:
+                    loaded_set.add(norm)
+                    loaded_meta[norm] = {
+                        "phone": norm,
+                        "reason": "Blacklista",
+                        "source": "saved",
+                        "last_message": "",
+                        "added_at": "",
+                    }
+        blacklist_set = loaded_set
+        blacklist_meta = loaded_meta
+    except Exception as e:
+        print(f"Błąd odczytu blacklist.json: {e}")
+
+
+def save_blacklist():
+    try:
+        with state_lock:
+            nums = sorted(blacklist_set)
+            items = [
+                blacklist_meta.get(
+                    p,
+                    {"phone": p, "reason": "Blacklista", "source": "manual", "last_message": "", "added_at": ""},
+                )
+                for p in nums
+            ]
+        BLACKLIST_FILE.write_text(
+            json.dumps({"count": len(nums), "numbers": nums, "items": items}, ensure_ascii=False, indent=2),
+            encoding="utf-8",
+        )
+    except Exception as e:
+        print(f"Błąd zapisu blacklist.json: {e}")
+
+
+def _filter_queue_lines_against_blacklist(lines: list[str]) -> tuple[list[str], int]:
+    kept: list[str] = []
+    removed = 0
+    for line in lines:
+        s = line.strip()
+        if not s:
+            continue
+        parsed = parse_csv_line(s)
+        ph = (parsed or {}).get("phone") or extract_phone(s) or ""
+        norm = normalize_blacklist_phone(ph) or ph
+        if norm and (norm in blacklist_set or ph in blacklist_set):
+            removed += 1
+            continue
+        kept.append(line)
+    return kept, removed
+
+
+def scrub_blacklisted_from_queue() -> int:
+    with state_lock:
+        raw_lines = [l for l in state.get("csv_queue", "").splitlines() if l.strip()]
+        if not raw_lines or not blacklist_set:
+            return 0
+        kept, removed = _filter_queue_lines_against_blacklist(raw_lines)
+        if removed > 0:
+            state["csv_queue"] = "\n".join(kept)
+            save_state()
+    if removed > 0:
+        _log(f"🚫 Usunięto {removed} zakazanych numerów z kolejki oczekujących (Blacklista).")
+    return removed
+
+
+def add_phones_to_blacklist(
+    entries,
+    *,
+    reason: str = "",
+    source: str = "manual",
+    sync_queue: bool = True,
+) -> dict:
+    global blacklist_set, blacklist_meta
+    if isinstance(entries, str):
+        items_list = [{"phone": p} for p in re.split(r"[\s,;]+", entries) if p.strip()]
+    elif isinstance(entries, dict):
+        items_list = [entries]
+    else:
+        items_list = list(entries or [])
+
+    now_iso = now_pl().strftime("%Y-%m-%d %H:%M:%S")
+    added = 0
+    touched_phones: list[str] = []
+
+    with state_lock:
+        for entry in items_list:
+            if isinstance(entry, dict):
+                raw_p = str(entry.get("phone") or "").strip()
+                item_reason = str(entry.get("reason") or reason or "Dodano do blacklisty").strip()
+                item_source = str(entry.get("source") or source or "manual").strip()
+                last_msg = str(entry.get("last_message") or "").strip()
+                added_at = str(entry.get("added_at") or now_iso)
+            else:
+                raw_p = str(entry or "").strip()
+                item_reason = reason or "Dodano do blacklisty"
+                item_source = source or "manual"
+                last_msg = ""
+                added_at = now_iso
+
+            norm = normalize_blacklist_phone(raw_p)
+            if not norm:
+                continue
+            touched_phones.append(norm)
+            is_new = norm not in blacklist_set
+            blacklist_set.add(norm)
+            prev_meta = blacklist_meta.get(norm, {})
+            blacklist_meta[norm] = {
+                "phone": norm,
+                "reason": item_reason or prev_meta.get("reason", "Dodano do blacklisty"),
+                "source": item_source or prev_meta.get("source", "manual"),
+                "last_message": last_msg or prev_meta.get("last_message", ""),
+                "added_at": prev_meta.get("added_at") or added_at,
+            }
+            if is_new:
+                added += 1
+
+        save_blacklist()
+        removed = scrub_blacklisted_from_queue() if sync_queue else 0
+
+    if added:
+        _log(f"🚫 Dopisano {added} nowych numerów do stałej blacklisty (łącznie: {len(blacklist_set)}).")
+    return {
+        "added": added,
+        "total": len(blacklist_set),
+        "queue_removed": removed,
+        "phones": touched_phones,
+    }
+
+
+def remove_phone_from_blacklist(phone: str) -> tuple[bool, str]:
+    global blacklist_set, blacklist_meta
+    norm = normalize_blacklist_phone(phone) or str(phone or "").strip()
+    if not norm:
+        return False, ""
+    with state_lock:
+        existed = norm in blacklist_set
+        blacklist_set.discard(norm)
+        blacklist_meta.pop(norm, None)
+        save_blacklist()
+    if existed:
+        _log(f"🔓 Usunięto numer {norm} z blacklisty Samograja.")
+    return existed, norm
+
+
+def _kombajn_base_urls() -> tuple[str, ...]:
+    env_url = os.environ.get("AUTOMATION_BACKEND_URL", AUTOMATION_BACKEND_URL).rstrip("/")
+    candidates = [
+        env_url,
+        "https://demo.brosystems.pl",
+        "https://x034m4d12xe0ew1maz754kld.51.68.130.22.sslip.io",
+        "http://51.68.130.22:3080",
+        "http://127.0.0.1:8000",
+    ]
+    seen: list[str] = []
+    for u in candidates:
+        if u and u not in seen:
+            seen.append(u)
+    return tuple(seen)
+
+
+def sync_blacklist_from_kombajn(timeout: float = 4.0) -> dict:
+    for base_u in _kombajn_base_urls():
+        try:
+            r = requests.get(f"{base_u}/api/blacklist?limit=20000", timeout=timeout)
+            if r.status_code != 200:
+                continue
+            payload = r.json()
+            entries = payload.get("items") or [{"phone": p} for p in (payload.get("phones") or [])]
+            res = add_phones_to_blacklist(entries, reason="Synchronizacja z Kombajnu", source="kombajn_sync")
+            return {"ok": True, "url": base_u, **res}
+        except Exception:
+            continue
+    return {"ok": False, "added": 0, "total": len(blacklist_set), "queue_removed": 0}
+
+
+def blacklist_sync_loop():
+    if stop_event.wait(1.0):
+        return
+    sync_blacklist_from_kombajn()
+    while not stop_event.wait(BLACKLIST_SYNC_INTERVAL_SEC):
+        sync_blacklist_from_kombajn()
 
 
 def parse_csv_line(line: str) -> dict | None:
@@ -892,6 +1145,14 @@ def check_schedule_window() -> tuple[bool, str]:
 # WYSYŁKA SMS PRZEZ API SMS-GATE.APP
 # ──────────────────────────────────────────────
 def send_sms_request(phone: str, text: str, sim_info: dict) -> tuple[bool, bool, str]:
+    norm_p = normalize_blacklist_phone(phone) or str(phone or "").strip()
+    with state_lock:
+        is_blocked = (norm_p in blacklist_set) or (str(phone or "").strip() in blacklist_set)
+    if is_blocked:
+        msg = f"ZABLOKOWANO (Blacklista): numer {norm_p} jest zakazany"
+        _log(f"🚫 {msg} – pominięto wysyłkę HTTP.")
+        return False, True, msg
+
     payload = {
         "textMessage": {"text": text},
         "phoneNumbers": [phone],
@@ -1010,11 +1271,23 @@ def worker_loop():
             continue
 
         phone = parsed["phone"]
+        norm_phone = normalize_blacklist_phone(phone) or phone
 
-        # Sprawdź duplikat w historii wysłanych
+        # Sprawdź duplikat w historii wysłanych LUB obecność na stałej blackliście (blacklista działa ZAWSZE)
         with state_lock:
             skip_dups = state.get("skip_duplicates", True)
-            already_sent = phone in sent_numbers_set
+            already_sent = norm_phone in sent_numbers_set or phone in sent_numbers_set
+            is_blacklisted = norm_phone in blacklist_set or phone in blacklist_set
+
+        if is_blacklisted:
+            _log(f"  🚫 ZABLOKOWANO (Blacklista): {norm_phone} ({parsed.get('name') or 'brak nazwy'}) – usunięto z kolejki")
+            with state_lock:
+                curr_q = [l for l in state.get("csv_queue", "").splitlines() if l.strip()]
+                if curr_q and curr_q[0].strip() == first_line:
+                    curr_q.pop(0)
+                    state["csv_queue"] = "\n".join(curr_q)
+                    save_state()
+            continue
 
         if skip_dups and already_sent:
             _log(f"  ⏭ Pominięto duplikat: {phone} ({parsed.get('name') or 'brak nazwy'}) – był już wysłany wcześniej")
@@ -1195,6 +1468,7 @@ def ensure_worker_running():
 async def lifespan(app: FastAPI):
     load_state()
     ensure_worker_running()
+    threading.Thread(target=blacklist_sync_loop, daemon=True).start()
     yield
     stop_event.set()
 
@@ -1267,6 +1541,7 @@ async def get_state():
             "sent_today_per_sim": state.get("sent_today_per_sim", {}),
             "sent_total_all_time": state.get("sent_total_all_time", len(sent_numbers_set)),
             "sent_history_unique_count": len(sent_numbers_set),
+            "blacklist_count": len(blacklist_set),
             "failed_today": state.get("failed_today", 0),
             "last_sent_info": state.get("last_sent_info"),
             "logs": state.get("logs", []),
@@ -1279,7 +1554,12 @@ async def save_config(request: Request):
     data = await request.json()
     with state_lock:
         if "csv_queue" in data:
-            state["csv_queue"] = data["csv_queue"]
+            raw_q = str(data["csv_queue"] or "")
+            q_lines = [l for l in raw_q.splitlines() if l.strip()]
+            kept_q, bl_dropped = _filter_queue_lines_against_blacklist(q_lines)
+            state["csv_queue"] = "\n".join(kept_q)
+            if bl_dropped:
+                _log(f"🚫 Blacklista: automatycznie usunięto {bl_dropped} zakazanych numerów podczas zapisu kolejki.")
         if "daily_templates" in data and isinstance(data["daily_templates"], dict):
             for k, v in data["daily_templates"].items():
                 state["daily_templates"][str(k)] = str(v)
@@ -1340,6 +1620,7 @@ async def append_leads(request: Request):
     new_lines = [l.strip() for l in raw_new.splitlines() if l.strip()]
     added = []
     skipped_dups = 0
+    skipped_blacklisted = 0
     skipped_invalid = 0
 
     with state_lock:
@@ -1348,7 +1629,9 @@ async def append_leads(request: Request):
         for el in existing_lines:
             p = parse_csv_line(el)
             if p and p.get("phone"):
+                norm_ep = normalize_blacklist_phone(p["phone"]) or p["phone"]
                 existing_phones.add(p["phone"])
+                existing_phones.add(norm_ep)
 
         skip_dups = state.get("skip_duplicates", True)
 
@@ -1361,10 +1644,15 @@ async def append_leads(request: Request):
                 skipped_invalid += 1
                 continue
             ph = parsed["phone"]
-            if ph in existing_phones or (skip_dups and ph in sent_numbers_set):
+            norm_ph = normalize_blacklist_phone(ph) or ph
+            if norm_ph in blacklist_set or ph in blacklist_set:
+                skipped_blacklisted += 1
+                continue
+            if ph in existing_phones or norm_ph in existing_phones or (skip_dups and (ph in sent_numbers_set or norm_ph in sent_numbers_set)):
                 skipped_dups += 1
                 continue
             existing_phones.add(ph)
+            existing_phones.add(norm_ph)
             added.append(line)
 
         if added:
@@ -1373,13 +1661,21 @@ async def append_leads(request: Request):
             save_state()
 
     msg = f"➕ Dorzucono {len(added)} nowych leadów do kolejki"
-    if skipped_dups or skipped_invalid:
-        msg += f" (pominięto: {skipped_dups} duplikatów, {skipped_invalid} bez numeru)"
+    parts = []
+    if skipped_blacklisted:
+        parts.append(f"{skipped_blacklisted} na blackliście")
+    if skipped_dups:
+        parts.append(f"{skipped_dups} duplikatów")
+    if skipped_invalid:
+        parts.append(f"{skipped_invalid} bez numeru")
+    if parts:
+        msg += f" (pominięto: {', '.join(parts)})"
     _log(msg)
 
     return {
         "status": "ok",
         "added": len(added),
+        "skipped_blacklisted": skipped_blacklisted,
         "skipped_duplicates": skipped_dups,
         "skipped_invalid": skipped_invalid,
         "message": msg,
@@ -1634,3 +1930,58 @@ async def test_spintax(request: Request):
         "is_evening": tod["is_evening"],
         "pora_dnia": tod["pora_dnia"],
     }
+
+
+# ──────────────────────────────────────────────
+# BLACKLISTA NUMERÓW ZAKAZANYCH (TRWAŁA OCHRONA)
+# ──────────────────────────────────────────────
+@app.get("/api/blacklist")
+async def api_get_blacklist():
+    with state_lock:
+        nums = sorted(blacklist_set)
+        items = [
+            blacklist_meta.get(
+                p,
+                {"phone": p, "reason": "Blacklista", "source": "manual", "last_message": "", "added_at": ""},
+            )
+            for p in reversed(nums)
+        ]
+    return {
+        "status": "ok",
+        "count": len(nums),
+        "phones": nums,
+        "items": items,
+    }
+
+
+@app.post("/api/blacklist/add")
+async def api_blacklist_add(request: Request):
+    data = await request.json()
+    reason = str(data.get("reason") or "Dodano do blacklisty").strip()
+    source = str(data.get("source") or "manual").strip()
+    entries = []
+    if isinstance(data.get("items"), list):
+        entries.extend(data["items"])
+    if isinstance(data.get("phones"), list):
+        entries.extend(data["phones"])
+    if data.get("phone"):
+        entries.append(str(data["phone"]))
+    if data.get("phones_text"):
+        entries.extend(re.split(r"[\s,;]+", str(data["phones_text"])))
+
+    res = add_phones_to_blacklist(entries, reason=reason, source=source, sync_queue=True)
+    return {"status": "ok", **res}
+
+
+@app.post("/api/blacklist/remove")
+async def api_blacklist_remove(request: Request):
+    data = await request.json()
+    raw_phone = str(data.get("phone") or "").strip()
+    removed, norm = remove_phone_from_blacklist(raw_phone)
+    return {"status": "ok", "removed": removed, "phone": norm}
+
+
+@app.post("/api/blacklist/sync")
+async def api_blacklist_sync():
+    res = await asyncio.to_thread(sync_blacklist_from_kombajn, 6.0)
+    return {"status": "ok", **res}

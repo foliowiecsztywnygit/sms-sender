@@ -549,6 +549,18 @@
                 <div class="kpi-value" id="kpiLastPhone" style="font-size: 16px; color: var(--accent-yellow);">—</div>
                 <div class="kpi-sub" id="kpiLastMeta">Brak wysyłki w tej sesji</div>
             </div>
+
+            <div class="kpi-card" style="border-color: rgba(243, 139, 168, 0.45);">
+                <div class="kpi-title" style="color: var(--accent-red);">🚫 BLACKLISTA NUMERÓW ZAKAZANYCH</div>
+                <div style="display: flex; align-items: baseline; justify-content: space-between; gap: 6px;">
+                    <div class="kpi-value" id="kpiBlacklistCount" style="color: var(--accent-red);">0</div>
+                    <div style="display: flex; gap: 4px;">
+                        <button type="button" class="btn btn-secondary btn-sm" onclick="syncBlacklistFromKombajn(this)" title="Pobierz blacklistę z Kombajnu / Chatwoot">🔄 Sync</button>
+                        <button type="button" class="btn btn-secondary btn-sm" onclick="openBlacklistModal()">Zarządzaj</button>
+                    </div>
+                </div>
+                <div class="kpi-sub">Trwała blokada przed wysyłką (odporna na Reset bazy)</div>
+            </div>
         </div>
 
         <!-- 3. ZARZĄDZANIE TELEFONAMI I KARTAMI SIM W CZASIE RZECZYWISTYM -->
@@ -783,6 +795,41 @@
             <div style="display: flex; justify-content: flex-end; gap: 8px; margin-top: 8px;">
                 <button class="btn btn-secondary" onclick="closeDeviceModal()">Anuluj</button>
                 <button class="btn btn-start" onclick="saveDeviceFromModal()">💾 Zapisz telefon na żywo</button>
+            </div>
+        </div>
+    </div>
+
+    <!-- MODAL ZARZĄDZANIA BLACKLISTĄ NUMERÓW ZAKAZANYCH -->
+    <div id="blacklistModal" class="modal-backdrop">
+        <div class="modal-card" style="max-width: 680px; border-color: var(--accent-red);">
+            <div style="display: flex; justify-content: space-between; align-items: center; gap: 8px; flex-wrap: wrap;">
+                <div style="font-size: 16px; font-weight: 700; color: var(--accent-red);">
+                    🚫 Blacklista numerów zakazanych (<span id="blModalCount">0</span>)
+                </div>
+                <div style="display: flex; gap: 8px;">
+                    <button type="button" class="btn btn-secondary btn-sm" onclick="syncBlacklistFromKombajn(this)">🔄 Synchronizuj z Chatwoot</button>
+                    <button type="button" class="btn btn-secondary btn-sm" onclick="closeBlacklistModal()">✖ Zamknij</button>
+                </div>
+            </div>
+
+            <div class="form-field">
+                <label>Dodaj numery ręcznie (po jednym w linii, np. +48607179559 lub 607179559):</label>
+                <textarea id="blAddPhonesInput" rows="3" placeholder="+48607179559&#10;600111222"></textarea>
+            </div>
+
+            <div style="display: flex; gap: 8px; align-items: center; flex-wrap: wrap;">
+                <input type="text" id="blAddReasonInput" style="flex: 1; min-width: 220px; text-align: left;" placeholder="Powód blokady (opcjonalnie, np. skarga / rezygnacja)">
+                <button type="button" class="btn btn-danger" onclick="addPhonesToBlacklistFromModal()">➕ Dodaj na blacklistę</button>
+            </div>
+
+            <div id="blModalToast" class="toast-msg" style="min-height: 18px;"></div>
+
+            <div class="form-field">
+                <input type="text" id="blSearchInput" oninput="renderBlacklistItems()" placeholder="🔍 Szukaj po numerze, powodzie lub treści SMS...">
+            </div>
+
+            <div id="blacklistItemsList" style="max-height: 300px; overflow-y: auto; border: 1px solid var(--border-color); border-radius: 6px; padding: 8px; background: var(--bg-color); display: flex; flex-direction: column; gap: 6px;">
+                <div style="color: var(--text-muted); font-size: 12px;">Ładowanie listy...</div>
             </div>
         </div>
     </div>
@@ -1242,6 +1289,8 @@
                     `Błędy dziś: ${data.failed_today} | Kolejka na ~${estHours}h wysyłki`;
 
                 document.getElementById('kpiHistoryCount').innerText = data.sent_history_unique_count;
+                const blKpiEl = document.getElementById('kpiBlacklistCount');
+                if (blKpiEl) blKpiEl.innerText = data.blacklist_count ?? 0;
 
                 if (data.last_sent_info) {
                     const ls = data.last_sent_info;
@@ -1318,6 +1367,117 @@
                 console.error("Błąd pobierania stanu:", err);
             } finally {
                 isFetching = false;
+            }
+        }
+
+        let blacklistItemsCache = [];
+
+        function escapeHtml(str) {
+            return String(str || '')
+                .replace(/&/g, '&amp;')
+                .replace(/</g, '&lt;')
+                .replace(/>/g, '&gt;')
+                .replace(/"/g, '&quot;');
+        }
+
+        async function openBlacklistModal() {
+            document.getElementById('blacklistModal').classList.add('open');
+            document.getElementById('blModalToast').innerText = '';
+            await loadBlacklistItems();
+        }
+
+        function closeBlacklistModal() {
+            document.getElementById('blacklistModal').classList.remove('open');
+        }
+
+        async function loadBlacklistItems() {
+            try {
+                const res = await fetch('/api/blacklist');
+                const data = await res.json();
+                blacklistItemsCache = Array.isArray(data.items) ? data.items : [];
+                document.getElementById('blModalCount').innerText = data.count ?? blacklistItemsCache.length;
+                renderBlacklistItems();
+            } catch (e) {
+                console.error('Błąd pobierania blacklisty:', e);
+            }
+        }
+
+        function renderBlacklistItems() {
+            const container = document.getElementById('blacklistItemsList');
+            const q = (document.getElementById('blSearchInput').value || '').toLowerCase().trim();
+            const filtered = q
+                ? blacklistItemsCache.filter(item =>
+                    (item.phone || '').toLowerCase().includes(q) ||
+                    (item.reason || '').toLowerCase().includes(q) ||
+                    (item.last_message || '').toLowerCase().includes(q) ||
+                    (item.source || '').toLowerCase().includes(q)
+                )
+                : blacklistItemsCache;
+
+            if (!filtered.length) {
+                container.innerHTML = `<div style="color: var(--text-muted); font-size: 12px; padding: 8px;">Brak numerów na blackliście${q ? ' dla podanego filtra' : ''}.</div>`;
+                return;
+            }
+
+            container.innerHTML = filtered.map(item => `
+                <div style="display: flex; justify-content: space-between; align-items: flex-start; gap: 10px; padding: 8px; border: 1px solid var(--border-color); border-radius: 6px; background: var(--panel-bg);">
+                    <div style="min-width: 0; flex: 1;">
+                        <div style="font-weight: 700; font-family: 'Consolas', monospace; color: var(--accent-red); font-size: 13px;">${escapeHtml(item.phone)}</div>
+                        <div style="font-size: 11.5px; color: var(--text-color); margin-top: 2px;">${escapeHtml(item.reason || 'Blacklista')} <span style="color: var(--text-muted);">(${escapeHtml(item.source || 'auto')})</span></div>
+                        ${item.last_message ? `<div style="font-size: 11px; color: var(--text-muted); margin-top: 2px; word-break: break-word;">„${escapeHtml(item.last_message)}”</div>` : ''}
+                    </div>
+                    <button type="button" class="btn btn-secondary btn-sm" onclick="removePhoneFromBlacklistModal('${escapeHtml(item.phone)}')" title="Odblokuj numer">🗑️</button>
+                </div>
+            `).join('');
+        }
+
+        async function addPhonesToBlacklistFromModal() {
+            const phonesText = document.getElementById('blAddPhonesInput').value.trim();
+            const reason = document.getElementById('blAddReasonInput').value.trim() || 'Dodano ręcznie w Samograju';
+            if (!phonesText) {
+                alert('Wpisz co najmniej jeden numer telefonu.');
+                return;
+            }
+            const res = await fetch('/api/blacklist/add', {
+                method: 'POST',
+                headers: { 'Content-Type': 'application/json' },
+                body: JSON.stringify({ phones_text: phonesText, reason: reason, source: 'manual_ui' })
+            });
+            const data = await res.json();
+            document.getElementById('blAddPhonesInput').value = '';
+            document.getElementById('blModalToast').innerText =
+                `✅ Dodano ${data.added || 0} numerów (łącznie: ${data.total || 0}, usunięto z kolejki: ${data.queue_removed || 0}).`;
+            await loadBlacklistItems();
+            fetchState();
+        }
+
+        async function removePhoneFromBlacklistModal(phone) {
+            if (!confirm(`Czy na pewno usunąć numer ${phone} z blacklisty?`)) return;
+            await fetch('/api/blacklist/remove', {
+                method: 'POST',
+                headers: { 'Content-Type': 'application/json' },
+                body: JSON.stringify({ phone: phone })
+            });
+            await loadBlacklistItems();
+            fetchState();
+        }
+
+        async function syncBlacklistFromKombajn(btnEl) {
+            const origText = btnEl ? btnEl.innerText : '';
+            if (btnEl) { btnEl.disabled = true; btnEl.innerText = '⏳ Sync...'; }
+            try {
+                const res = await fetch('/api/blacklist/sync', { method: 'POST' });
+                const data = await res.json();
+                const toast = document.getElementById('blModalToast');
+                if (toast && document.getElementById('blacklistModal').classList.contains('open')) {
+                    toast.innerText = data.ok
+                        ? `🔄 Zsynchronizowano z Kombajnem: +${data.added || 0} nowych (łącznie: ${data.total || 0}, wyczyszczono z kolejki: ${data.queue_removed || 0}).`
+                        : '⚠ Nie udało się połączyć z Kombajnem.';
+                    await loadBlacklistItems();
+                }
+                fetchState();
+            } finally {
+                if (btnEl) { btnEl.disabled = false; btnEl.innerText = origText; }
             }
         }
 

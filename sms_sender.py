@@ -22,7 +22,7 @@ from requests.auth import HTTPBasicAuth
 # ──────────────────────────────────────────────
 # KONFIGURACJA DANYCH LOGOWANIA
 # ──────────────────────────────────────────────
-API_URL = os.environ.get("SMSGATE_API_URL", "https://smsgate-api.brosystems.pl/api/3rdparty/v1/messages")
+API_URL = os.environ.get("SMSGATE_API_URL", "https://hcaved3nfubzkldp1bhla2xd.51.68.130.22.sslip.io/api/3rdparty/v1/messages")
 
 # Słownik przechowujący dane dostępowe dla telefonów:
 CREDENTIALS = {
