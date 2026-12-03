@@ -38,6 +38,13 @@ from requests.auth import HTTPBasicAuth
 # STali I KONFIGURACJA PODSTAWOWA
 # ──────────────────────────────────────────────
 API_URL = os.environ.get("SMSGATE_API_URL", "https://hcaved3nfubzkldp1bhla2xd.51.68.130.22.sslip.io/api/3rdparty/v1/messages")
+SMSGATE_BASE_URL = API_URL.rsplit("/messages", 1)[0]
+
+DELIVERY_POLL_INTERVAL_SEC = 6.0
+DELIVERY_MIN_AGE_SEC = 6.0
+DELIVERY_TIMEOUT_SEC = 300.0
+DEVICE_HEALTH_INTERVAL_SEC = 180.0
+MAX_REQUEUE_PER_PHONE = 2
 
 try:
     PL_TZ = ZoneInfo("Europe/Warsaw")
@@ -328,6 +335,14 @@ state = {
     "sent_today_per_sim": {},       # np. {"1_1": 12, "1_2": 11}
     "sent_total_all_time": 0,
     "failed_today": 0,
+    "requeued_today": 0,
+    "requeued_phones_today": {},
+    "sim_auto_pause_enabled": True,
+    "sim_fail_threshold": 5,
+    "auto_requeue_failed": True,
+    "sim_health": {},               # np. {"1_1": {"consecutive_failures": 0, "failed_today": 0, ...}}
+    "device_health": {},            # np. {"1": {"online": True, "recent_fail_pct": 0.0, ...}}
+    "pending_deliveries": [],       # Wysłane do bramki, oczekujące na status Sent / Failed z telefonu
     "last_sent_info": None,         # {"time": ..., "phone": ..., "name": ..., "sim": ...}
     "logs": [],
 }
@@ -395,6 +410,12 @@ def check_and_roll_daily_stats():
             state["sent_today_total"] = 0
             state["sent_today_per_sim"] = {}
             state["failed_today"] = 0
+            state["requeued_today"] = 0
+            state["requeued_phones_today"] = {}
+            for entry in (state.get("sim_health") or {}).values():
+                if isinstance(entry, dict):
+                    entry["sent_ok_today"] = 0
+                    entry["failed_today"] = 0
             if old_date:
                 _log(f"📅 Nowy dzień ({today_str} – {DAY_NAMES_PL[now_pl().weekday()]})! Zresetowano dzienne liczniki kart SIM.")
                 save_state()
@@ -405,6 +426,7 @@ def save_state():
         try:
             s = state.copy()
             s["logs"] = s["logs"][-120:]
+            s["pending_deliveries"] = list(s.get("pending_deliveries") or [])[-200:]
             STATE_FILE.write_text(json.dumps(s, ensure_ascii=False, indent=2), encoding="utf-8")
         except Exception as e:
             print(f"Błąd zapisu stanu: {e}")
@@ -1142,16 +1164,16 @@ def check_schedule_window() -> tuple[bool, str]:
 
 
 # ──────────────────────────────────────────────
-# WYSYŁKA SMS PRZEZ API SMS-GATE.APP
+# WYSYŁKA SMS PRZEZ API SMS-GATE.APP + MONITORING DOSTARCZEŃ
 # ──────────────────────────────────────────────
-def send_sms_request(phone: str, text: str, sim_info: dict) -> tuple[bool, bool, str]:
+def send_sms_request(phone: str, text: str, sim_info: dict) -> tuple[bool, bool, str, str]:
     norm_p = normalize_blacklist_phone(phone) or str(phone or "").strip()
     with state_lock:
         is_blocked = (norm_p in blacklist_set) or (str(phone or "").strip() in blacklist_set)
     if is_blocked:
         msg = f"ZABLOKOWANO (Blacklista): numer {norm_p} jest zakazany"
         _log(f"🚫 {msg} – pominięto wysyłkę HTTP.")
-        return False, True, msg
+        return False, True, msg, ""
 
     payload = {
         "textMessage": {"text": text},
@@ -1167,16 +1189,377 @@ def send_sms_request(phone: str, text: str, sim_info: dict) -> tuple[bool, bool,
             timeout=25,
         )
         if resp.status_code in (200, 201, 202):
-            return True, False, "OK"
+            msg_id = ""
+            try:
+                body = resp.json()
+                if isinstance(body, dict):
+                    msg_id = str(body.get("id") or "").strip()
+            except Exception:
+                msg_id = ""
+            return True, False, "OK", msg_id
         else:
             err_msg = f"HTTP {resp.status_code}: {resp.text[:150]}"
             _log(f"    ⚠ {err_msg}")
             skip_wait = resp.status_code == 400
-            return False, skip_wait, err_msg
+            return False, skip_wait, err_msg, ""
     except requests.RequestException as e:
         err_msg = f"Wyjątek sieciowy: {e}"
         _log(f"    ⚠ {err_msg}")
-        return False, False, err_msg
+        return False, False, err_msg, ""
+
+
+def _extract_smsgate_error(msg_data: dict) -> str:
+    if not isinstance(msg_data, dict):
+        return ""
+    for rc in msg_data.get("recipients") or []:
+        if not isinstance(rc, dict):
+            continue
+        raw_err = str(rc.get("error") or "").strip()
+        if not raw_err:
+            continue
+        m = re.search(r"(RESULT_ERROR_[A-Z0-9_]+)", raw_err)
+        if m:
+            return m.group(1)
+        return raw_err[:140]
+    return ""
+
+
+def _ensure_sim_health_entry_locked(sim_key: str) -> dict:
+    health_map = state.setdefault("sim_health", {})
+    if not isinstance(health_map, dict):
+        health_map = {}
+        state["sim_health"] = health_map
+    entry = health_map.get(sim_key)
+    if not isinstance(entry, dict):
+        entry = {
+            "consecutive_failures": 0,
+            "sent_ok_today": 0,
+            "failed_today": 0,
+            "last_state": "",
+            "last_error": "",
+            "last_checked_at": 0.0,
+            "auto_disabled": False,
+            "auto_disabled_at": "",
+            "auto_disabled_reason": "",
+        }
+        health_map[sim_key] = entry
+    return entry
+
+
+def _find_device_auth(device_id: int) -> tuple[str, str] | None:
+    with state_lock:
+        for dev in state.get("devices") or []:
+            if int(dev.get("id", -1)) == int(device_id):
+                return str(dev.get("username") or ""), str(dev.get("password") or "")
+    return None
+
+
+def _requeue_failed_lead_locked(phone: str, raw_line: str) -> bool:
+    norm = normalize_blacklist_phone(phone) or str(phone or "").strip()
+    sent_numbers_set.discard(phone)
+    sent_numbers_set.discard(norm)
+
+    if not state.get("auto_requeue_failed", True):
+        return False
+    if norm in blacklist_set or phone in blacklist_set:
+        return False
+
+    retry_map = state.setdefault("requeued_phones_today", {})
+    if not isinstance(retry_map, dict):
+        retry_map = {}
+        state["requeued_phones_today"] = retry_map
+
+    retries = int(retry_map.get(norm, 0) or 0)
+    if retries >= MAX_REQUEUE_PER_PHONE:
+        return False
+
+    clean_line = str(raw_line or "").strip() or norm
+    curr_q = [l.strip() for l in str(state.get("csv_queue") or "").splitlines() if l.strip()]
+    for existing in curr_q:
+        ep = parse_csv_line(existing)
+        ex_ph = (ep or {}).get("phone") or ""
+        ex_norm = normalize_blacklist_phone(ex_ph) or ex_ph
+        if ex_ph == phone or (norm and ex_norm == norm):
+            return False
+
+    curr_q.append(clean_line)
+    state["csv_queue"] = "\n".join(curr_q)
+    retry_map[norm] = retries + 1
+    state["requeued_today"] = int(state.get("requeued_today", 0) or 0) + 1
+    return True
+
+
+def _handle_confirmed_delivery_result(
+    item: dict,
+    final_state: str,
+    err_msg: str = "",
+    *,
+    now_ts: float | None = None,
+) -> None:
+    now_val = float(now_ts if now_ts is not None else time.time())
+    sim_key = str(item.get("sim_key") or f"{item.get('device_id')}_{item.get('slot')}")
+    sim_label = str(item.get("sim_label") or sim_key)
+    phone = str(item.get("phone") or "").strip()
+    raw_line = str(item.get("raw_line") or phone).strip()
+    device_id = int(item.get("device_id") or 0)
+    slot = int(item.get("slot") or 1)
+
+    need_save_sent = False
+    auto_paused_reason = ""
+
+    with state_lock:
+        entry = _ensure_sim_health_entry_locked(sim_key)
+        entry["last_state"] = final_state
+        entry["last_checked_at"] = now_val
+
+        if final_state in ("Sent", "Delivered"):
+            entry["consecutive_failures"] = 0
+            entry["sent_ok_today"] = int(entry.get("sent_ok_today", 0) or 0) + 1
+            entry["last_error"] = ""
+            entry["auto_disabled"] = False
+            entry["auto_disabled_reason"] = ""
+            save_state()
+            return
+
+        # Failed lub Timeout po stronie telefonu/operatora
+        clean_err = (err_msg or final_state).strip() or "Failed"
+        state["failed_today"] = int(state.get("failed_today", 0) or 0) + 1
+        state["sent_today_total"] = max(0, int(state.get("sent_today_total", 0) or 0) - 1)
+        per_sim = state.setdefault("sent_today_per_sim", {})
+        if isinstance(per_sim, dict) and sim_key in per_sim:
+            per_sim[sim_key] = max(0, int(per_sim.get(sim_key, 0) or 0) - 1)
+
+        entry["consecutive_failures"] = int(entry.get("consecutive_failures", 0) or 0) + 1
+        entry["failed_today"] = int(entry.get("failed_today", 0) or 0) + 1
+        entry["last_error"] = clean_err
+
+        requeued = _requeue_failed_lead_locked(phone, raw_line)
+        need_save_sent = True
+
+        threshold = max(2, int(state.get("sim_fail_threshold", 5) or 5))
+        if state.get("sim_auto_pause_enabled", True) and entry["consecutive_failures"] >= threshold:
+            for dev in state.get("devices") or []:
+                if int(dev.get("id", -1)) != device_id:
+                    continue
+                for sim in dev.get("sims") or []:
+                    if int(sim.get("slot", -1)) == slot:
+                        sim["enabled"] = False
+                        break
+            entry["auto_disabled"] = True
+            entry["auto_disabled_at"] = now_pl().strftime("%H:%M:%S")
+            auto_paused_reason = f"{entry['consecutive_failures']} błędów z rzędu ({clean_err})"
+            entry["auto_disabled_reason"] = auto_paused_reason
+
+        save_state()
+
+    if need_save_sent:
+        save_sent_numbers()
+
+    req_note = " ♻️ Wrócono numer na koniec kolejki." if requeued else ""
+    _log(f"❌ Telefon odrzucił SMS do {phone} ({sim_label}): {clean_err}.{req_note}")
+    if auto_paused_reason:
+        _log(f"🚨 AUTO-PAUZA KARTY {sim_label}! {auto_paused_reason} — karta została automatycznie wyłączona.")
+
+
+def process_pending_deliveries_once(now_ts: float | None = None, timeout: float = 8.0) -> dict:
+    now_val = float(now_ts if now_ts is not None else time.time())
+    with state_lock:
+        snapshot = list(state.get("pending_deliveries") or [])
+
+    if not snapshot:
+        return {"checked": 0, "confirmed_ok": 0, "confirmed_failed": 0, "timed_out": 0, "remaining": 0}
+
+    checked = 0
+    confirmed_ok = 0
+    confirmed_failed = 0
+    timed_out = 0
+    resolved_ids: set[str] = set()
+
+    for item in snapshot:
+        msg_id = str(item.get("msg_id") or "").strip()
+        if not msg_id:
+            continue
+        age = now_val - float(item.get("queued_at") or now_val)
+        if age < DELIVERY_MIN_AGE_SEC:
+            continue
+
+        auth = _find_device_auth(int(item.get("device_id") or 0))
+        if not auth or not auth[0]:
+            if age >= DELIVERY_TIMEOUT_SEC:
+                resolved_ids.add(msg_id)
+            continue
+
+        checked += 1
+        try:
+            resp = requests.get(
+                f"{API_URL}/{msg_id}",
+                auth=HTTPBasicAuth(auth[0], auth[1]),
+                timeout=timeout,
+            )
+            if resp.status_code == 404:
+                if age >= DELIVERY_TIMEOUT_SEC:
+                    resolved_ids.add(msg_id)
+                continue
+            if resp.status_code != 200:
+                if age >= DELIVERY_TIMEOUT_SEC * 2:
+                    resolved_ids.add(msg_id)
+                continue
+
+            mdata = resp.json()
+            mstate = str(mdata.get("state") or "")
+            if mstate in ("Sent", "Delivered"):
+                _handle_confirmed_delivery_result(item, mstate, "", now_ts=now_val)
+                resolved_ids.add(msg_id)
+                confirmed_ok += 1
+            elif mstate == "Failed":
+                err = _extract_smsgate_error(mdata) or "Failed"
+                _handle_confirmed_delivery_result(item, "Failed", err, now_ts=now_val)
+                resolved_ids.add(msg_id)
+                confirmed_failed += 1
+            elif age >= DELIVERY_TIMEOUT_SEC:
+                if mstate == "Pending":
+                    _handle_confirmed_delivery_result(
+                        item,
+                        "Timeout",
+                        f"Telefon nie pobrał SMS przez {int(DELIVERY_TIMEOUT_SEC)}s",
+                        now_ts=now_val,
+                    )
+                    timed_out += 1
+                resolved_ids.add(msg_id)
+        except Exception:
+            if age >= DELIVERY_TIMEOUT_SEC * 2:
+                resolved_ids.add(msg_id)
+
+    with state_lock:
+        if resolved_ids:
+            state["pending_deliveries"] = [
+                it for it in (state.get("pending_deliveries") or [])
+                if str(it.get("msg_id") or "").strip() not in resolved_ids
+            ]
+            save_state()
+        remaining = len(state.get("pending_deliveries") or [])
+
+    return {
+        "checked": checked,
+        "confirmed_ok": confirmed_ok,
+        "confirmed_failed": confirmed_failed,
+        "timed_out": timed_out,
+        "remaining": remaining,
+    }
+
+
+def check_all_devices_health(timeout: float = 8.0) -> dict:
+    with state_lock:
+        devs = list(state.get("devices") or [])
+
+    today_str = now_pl().strftime("%Y-%m-%d")
+    now_ts = time.time()
+    result: dict[str, dict] = {}
+
+    for dev in devs:
+        did = str(dev.get("id"))
+        user = str(dev.get("username") or "").strip()
+        pwd = str(dev.get("password") or "").strip()
+        if not user or not pwd:
+            continue
+
+        online = False
+        last_seen_disp = ""
+        model_name = ""
+        recent_sent = 0
+        recent_failed = 0
+        last_error = ""
+
+        try:
+            r_dev = requests.get(
+                f"{SMSGATE_BASE_URL}/device",
+                auth=HTTPBasicAuth(user, pwd),
+                timeout=timeout,
+            )
+            if r_dev.status_code == 200:
+                dlist = r_dev.json()
+                if isinstance(dlist, list) and dlist:
+                    d0 = dlist[0]
+                    model_name = str(d0.get("name") or "")
+                    raw_ls = str(d0.get("lastSeen") or "").strip()
+                    if raw_ls:
+                        try:
+                            dt_ls = datetime.fromisoformat(raw_ls.replace("Z", "+00:00"))
+                            now_ref = datetime.now(dt_ls.tzinfo) if dt_ls.tzinfo else datetime.now()
+                            online = (now_ref - dt_ls).total_seconds() <= 600.0
+                            dt_pl = dt_ls.astimezone(PL_TZ) if (dt_ls.tzinfo and PL_TZ) else dt_ls
+                            last_seen_disp = dt_pl.strftime("%d.%m %H:%M")
+                        except ValueError:
+                            last_seen_disp = raw_ls[:16]
+        except Exception as exc:
+            last_error = str(exc)[:100]
+
+        try:
+            r_msg = requests.get(
+                f"{SMSGATE_BASE_URL}/messages",
+                params={"limit": 30},
+                auth=HTTPBasicAuth(user, pwd),
+                timeout=timeout,
+            )
+            if r_msg.status_code == 200:
+                msgs = r_msg.json()
+                if isinstance(msgs, list):
+                    for m in msgs:
+                        if not isinstance(m, dict):
+                            continue
+                        pend = str((m.get("states") or {}).get("Pending") or m.get("createdAt") or "")
+                        if not pend.startswith(today_str):
+                            continue
+                        st = str(m.get("state") or "")
+                        if st in ("Sent", "Delivered"):
+                            recent_sent += 1
+                        elif st == "Failed":
+                            recent_failed += 1
+                            if not last_error:
+                                last_error = _extract_smsgate_error(m)
+        except Exception:
+            pass
+
+        tot = recent_sent + recent_failed
+        fail_pct = round((recent_failed * 100.0 / tot), 1) if tot > 0 else 0.0
+        result[did] = {
+            "online": online,
+            "last_seen": last_seen_disp,
+            "model": model_name,
+            "recent_sent": recent_sent,
+            "recent_failed": recent_failed,
+            "recent_fail_pct": fail_pct,
+            "last_error": last_error,
+            "checked_at": now_ts,
+        }
+
+    with state_lock:
+        state["device_health"] = result
+        save_state()
+
+    return result
+
+
+def delivery_monitor_loop():
+    if stop_event.wait(3.0):
+        return
+    try:
+        check_all_devices_health()
+    except Exception:
+        pass
+    last_dev_check = time.time()
+
+    while not stop_event.wait(DELIVERY_POLL_INTERVAL_SEC):
+        try:
+            process_pending_deliveries_once()
+        except Exception:
+            pass
+        if time.time() - last_dev_check >= DEVICE_HEALTH_INTERVAL_SEC:
+            try:
+                check_all_devices_health()
+            except Exception:
+                pass
+            last_dev_check = time.time()
 
 
 # ──────────────────────────────────────────────
@@ -1349,7 +1732,7 @@ def worker_loop():
             state["next_send_at"] = 0.0
 
         _log(f"📤 [{day_label}] Wysyłam do {lead_desc} -> {sim_info['label']}...")
-        success, skip_wait, err_detail = send_sms_request(phone, final_text, sim_info)
+        success, skip_wait, err_detail, msg_id = send_sms_request(phone, final_text, sim_info)
         last_device_send_time[current_dev] = time.time()
 
         with state_lock:
@@ -1372,6 +1755,22 @@ def worker_loop():
                 per_sim = state.get("sent_today_per_sim", {})
                 per_sim[sim_key] = int(per_sim.get(sim_key, 0)) + 1
                 state["sent_today_per_sim"] = per_sim
+                if msg_id:
+                    pending = state.setdefault("pending_deliveries", [])
+                    if isinstance(pending, list):
+                        pending.append({
+                            "msg_id": msg_id,
+                            "device_id": int(sim_info["device_id"]),
+                            "slot": int(sim_info["slot"]),
+                            "sim_key": sim_key,
+                            "sim_label": sim_info["label"],
+                            "phone": phone,
+                            "raw_line": first_line,
+                            "lead_name": parsed.get("name", ""),
+                            "queued_at": time.time(),
+                        })
+                        if len(pending) > 200:
+                            state["pending_deliveries"] = pending[-200:]
                 state["last_sent_info"] = {
                     "time": now_pl().strftime("%H:%M:%S"),
                     "phone": phone,
@@ -1392,6 +1791,12 @@ def worker_loop():
                 _log(f"✅ Wysłano do {phone} ({sim_info['label']} – dziś z tej karty: {per_sim[sim_key]}). Pozostało w kolejce: {remaining_count}")
             else:
                 state["failed_today"] = int(state.get("failed_today", 0)) + 1
+                entry = _ensure_sim_health_entry_locked(sim_info["key"])
+                entry["consecutive_failures"] = int(entry.get("consecutive_failures", 0) or 0) + 1
+                entry["failed_today"] = int(entry.get("failed_today", 0) or 0) + 1
+                entry["last_state"] = "HTTP_ERROR"
+                entry["last_error"] = str(err_detail or "HTTP Error")[:140]
+                entry["last_checked_at"] = time.time()
                 _log(f"❌ Błąd wysyłki do {phone} ({sim_info['label']}): {err_detail}")
 
             save_state()
@@ -1469,6 +1874,7 @@ async def lifespan(app: FastAPI):
     load_state()
     ensure_worker_running()
     threading.Thread(target=blacklist_sync_loop, daemon=True).start()
+    threading.Thread(target=delivery_monitor_loop, daemon=True).start()
     yield
     stop_event.set()
 
@@ -1543,6 +1949,13 @@ async def get_state():
             "sent_history_unique_count": len(sent_numbers_set),
             "blacklist_count": len(blacklist_set),
             "failed_today": state.get("failed_today", 0),
+            "requeued_today": state.get("requeued_today", 0),
+            "pending_deliveries_count": len(state.get("pending_deliveries") or []),
+            "sim_auto_pause_enabled": state.get("sim_auto_pause_enabled", True),
+            "sim_fail_threshold": state.get("sim_fail_threshold", 5),
+            "auto_requeue_failed": state.get("auto_requeue_failed", True),
+            "sim_health": state.get("sim_health", {}),
+            "device_health": state.get("device_health", {}),
             "last_sent_info": state.get("last_sent_info"),
             "logs": state.get("logs", []),
         })
@@ -1601,6 +2014,15 @@ async def save_config(request: Request):
             state["skip_duplicates"] = bool(data["skip_duplicates"])
         if "smart_greeting_enabled" in data:
             state["smart_greeting_enabled"] = bool(data["smart_greeting_enabled"])
+        if "sim_auto_pause_enabled" in data:
+            state["sim_auto_pause_enabled"] = bool(data["sim_auto_pause_enabled"])
+        if "sim_fail_threshold" in data:
+            try:
+                state["sim_fail_threshold"] = max(2, min(50, int(float(data["sim_fail_threshold"]))))
+            except (ValueError, TypeError):
+                pass
+        if "auto_requeue_failed" in data:
+            state["auto_requeue_failed"] = bool(data["auto_requeue_failed"])
 
     save_state()
     return {"status": "ok"}
@@ -1703,11 +2125,62 @@ async def toggle_sim(request: Request):
                         break
 
     if changed_label:
+        if new_state:
+            with state_lock:
+                entry = _ensure_sim_health_entry_locked(f"{dev_id}_{slot}")
+                entry["consecutive_failures"] = 0
+                entry["auto_disabled"] = False
+                entry["auto_disabled_at"] = ""
+                entry["auto_disabled_reason"] = ""
+                entry["last_error"] = ""
         icon = "🟢 Włączono" if new_state else "⚪ Wyłączono"
         _log(f"{icon} w locie kartę: {changed_label}")
         save_state()
         return {"status": "ok", "enabled": new_state}
     return {"status": "error", "message": "Nie znaleziono karty SIM."}
+
+
+@app.post("/api/sim/health-check")
+async def api_sim_health_check():
+    """Ręczne sprawdzenie oczekujących statusów SMS oraz zdrowia wszystkich telefonów z SMS-Gate."""
+    pending_res = await asyncio.to_thread(process_pending_deliveries_once)
+    dev_health = await asyncio.to_thread(check_all_devices_health)
+    _log(
+        f"🩺 Kontrola zdrowia kart SIM: sprawdzone={pending_res['checked']}, "
+        f"OK={pending_res['confirmed_ok']}, fail={pending_res['confirmed_failed']}, "
+        f"urządzeń={len(dev_health)}"
+    )
+    return {"status": "ok", "pending_check": pending_res, "device_health": dev_health}
+
+
+@app.post("/api/sim/reset-alert")
+async def api_sim_reset_alert(request: Request):
+    """Zeruje licznik kolejnych błędów i alert auto-pauzy dla wybranej (lub wszystkich) kart SIM."""
+    try:
+        data = await request.json()
+    except Exception:
+        data = {}
+    dev_id = data.get("device_id")
+    slot = data.get("slot")
+
+    with state_lock:
+        if dev_id is not None and slot is not None:
+            entry = _ensure_sim_health_entry_locked(f"{int(dev_id)}_{int(slot)}")
+            entry["consecutive_failures"] = 0
+            entry["auto_disabled"] = False
+            entry["auto_disabled_at"] = ""
+            entry["auto_disabled_reason"] = ""
+            entry["last_error"] = ""
+        else:
+            for entry in (state.get("sim_health") or {}).values():
+                if isinstance(entry, dict):
+                    entry["consecutive_failures"] = 0
+                    entry["auto_disabled"] = False
+                    entry["auto_disabled_at"] = ""
+                    entry["auto_disabled_reason"] = ""
+                    entry["last_error"] = ""
+        save_state()
+    return {"status": "ok"}
 
 
 @app.post("/api/device/save")
@@ -1803,12 +2276,64 @@ async def test_device_sms(request: Request):
 
     test_text = data.get("text") or f"Test polaczenia SMS Sender PRO ({target_sim['label']}) - godz. {now_pl().strftime('%H:%M:%S')}"
     _log(f"🧪 Wysyłam SMS testowy do {phone} przez {target_sim['label']}...")
-    ok, _, detail = send_sms_request(phone, test_text, target_sim)
-    if ok:
-        _log(f"✅ SMS testowy na {phone} ({target_sim['label']}) wysłany pomyślnie!")
-        return {"status": "ok", "message": f"Wysłano SMS testowy z {target_sim['label']} na {phone}!"}
-    else:
+    ok, _, detail, msg_id = await asyncio.to_thread(send_sms_request, phone, test_text, target_sim)
+    if not ok:
         return {"status": "error", "message": f"Błąd wysyłki testowej: {detail}"}
+
+    if msg_id:
+        last_st = "Pending"
+        for _ in range(10):
+            await asyncio.sleep(1.5)
+            try:
+                r_chk = await asyncio.to_thread(
+                    requests.get,
+                    f"{API_URL}/{msg_id}",
+                    auth=HTTPBasicAuth(target_sim["username"], target_sim["password"]),
+                    timeout=6,
+                )
+                if r_chk.status_code != 200:
+                    continue
+                mdata = r_chk.json()
+                last_st = str(mdata.get("state") or last_st)
+                if last_st in ("Sent", "Delivered"):
+                    with state_lock:
+                        entry = _ensure_sim_health_entry_locked(f"{dev_id}_{slot}")
+                        entry["consecutive_failures"] = 0
+                        entry["last_state"] = last_st
+                        entry["last_error"] = ""
+                        entry["last_checked_at"] = time.time()
+                        save_state()
+                    _log(f"✅ SMS testowy na {phone} ({target_sim['label']}) potwierdzony przez telefon ({last_st})!")
+                    return {
+                        "status": "ok",
+                        "delivery_state": last_st,
+                        "message": f"✅ Telefon potwierdził wysyłkę SMS testowego z {target_sim['label']} na {phone} ({last_st})!",
+                    }
+                if last_st == "Failed":
+                    err_txt = _extract_smsgate_error(mdata) or "Failed"
+                    with state_lock:
+                        entry = _ensure_sim_health_entry_locked(f"{dev_id}_{slot}")
+                        entry["last_state"] = "Failed"
+                        entry["last_error"] = err_txt
+                        entry["last_checked_at"] = time.time()
+                        save_state()
+                    _log(f"❌ SMS testowy z {target_sim['label']} ODRZUCONY przez telefon: {err_txt}")
+                    return {
+                        "status": "error",
+                        "delivery_state": "Failed",
+                        "message": f"❌ Telefon ODRZUCIŁ SMS testowy z {target_sim['label']}: {err_txt}",
+                    }
+            except Exception:
+                continue
+        _log(f"⏳ SMS testowy z {target_sim['label']} przekazany ({last_st}), brak końcowego raportu po 15s.")
+        return {
+            "status": "ok",
+            "delivery_state": last_st,
+            "message": f"⏳ Bramka przyjęła SMS ({last_st}), ale telefon jeszcze nie potwierdził wysłania po 15s.",
+        }
+
+    _log(f"✅ SMS testowy na {phone} ({target_sim['label']}) wysłany pomyślnie!")
+    return {"status": "ok", "message": f"Wysłano SMS testowy z {target_sim['label']} na {phone}!"}
 
 
 @app.post("/api/start")
@@ -1849,6 +2374,12 @@ async def reset_daily_counters():
         state["sent_today_total"] = 0
         state["sent_today_per_sim"] = {}
         state["failed_today"] = 0
+        state["requeued_today"] = 0
+        state["requeued_phones_today"] = {}
+        for entry in (state.get("sim_health") or {}).values():
+            if isinstance(entry, dict):
+                entry["sent_ok_today"] = 0
+                entry["failed_today"] = 0
         save_state()
     _log("🔄 Zresetowano dzisiejsze liczniki wysłanych SMS-ów dla wszystkich kart SIM.")
     return {"status": "ok"}

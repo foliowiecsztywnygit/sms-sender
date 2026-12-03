@@ -269,6 +269,16 @@
             background-color: rgba(166, 227, 161, 0.1);
         }
 
+        .sim-pill.warn {
+            border-color: var(--accent-yellow);
+            background-color: rgba(249, 226, 175, 0.12);
+        }
+
+        .sim-pill.broken {
+            border-color: var(--accent-red);
+            background-color: rgba(243, 139, 168, 0.15);
+        }
+
         .sim-pill-top {
             display: flex;
             justify-content: space-between;
@@ -298,6 +308,39 @@
 
         .dot-on { background: var(--accent-green); color: #11111b; }
         .dot-off { background: var(--panel-bg); color: var(--text-muted); }
+        .dot-warn { background: var(--accent-yellow); color: #11111b; }
+        .dot-broken { background: var(--accent-red); color: #11111b; }
+
+        .sim-err-note {
+            font-size: 10.5px;
+            color: var(--accent-red);
+            font-weight: 600;
+            word-break: break-word;
+            line-height: 1.3;
+        }
+
+        .dev-badge {
+            display: inline-block;
+            font-size: 10.5px;
+            font-weight: 700;
+            padding: 1px 6px;
+            border-radius: 4px;
+            margin-left: 4px;
+        }
+        .dev-online { background: rgba(166, 227, 161, 0.18); color: var(--accent-green); border: 1px solid rgba(166, 227, 161, 0.45); }
+        .dev-offline { background: rgba(243, 139, 168, 0.2); color: var(--accent-red); border: 1px solid rgba(243, 139, 168, 0.5); }
+        .dev-failrate { background: rgba(243, 139, 168, 0.22); color: var(--accent-red); border: 1px solid var(--accent-red); }
+
+        .sim-health-alert {
+            background: rgba(243, 139, 168, 0.13);
+            border: 1px solid var(--accent-red);
+            border-radius: 7px;
+            padding: 10px 12px;
+            font-size: 12.5px;
+            display: flex;
+            flex-direction: column;
+            gap: 6px;
+        }
 
         .sim-pill-bottom {
             display: flex;
@@ -569,10 +612,13 @@
                 <div class="section-title">
                     <span>📱 Telefony i Karty SIM (Włączaj / Wyłączaj / Dodawaj na żywo w trakcie działania)</span>
                 </div>
-                <div style="display: flex; gap: 8px; align-items: center;">
+                <div style="display: flex; gap: 8px; align-items: center; flex-wrap: wrap;">
+                    <button type="button" class="btn btn-secondary btn-sm" onclick="runSimHealthCheck(this)">🩺 Sprawdź zdrowie kart</button>
                     <button class="btn btn-start btn-sm" onclick="openDeviceModal()">➕ Dodaj nowy telefon / SIM</button>
                 </div>
             </div>
+
+            <div id="simHealthAlertBanner" class="sim-health-alert" style="display: none;"></div>
 
             <div id="devicesGrid" class="devices-grid"></div>
 
@@ -619,6 +665,22 @@
                         <span>Cooldown modemu Dual SIM (ten sam tel.):</span>
                         <input type="number" id="samePhoneCooldown" step="5" min="0" style="width: 70px; text-align: center;">
                         <span style="color: var(--text-muted); font-size: 12px;">sekund odpoczynku</span>
+                    </div>
+
+                    <div class="settings-row" style="margin-top: 2px;">
+                        <label style="display: inline-flex; align-items: center; gap: 6px; cursor: pointer; font-size: 12.5px; color: var(--accent-red); font-weight: 600;">
+                            <input type="checkbox" id="simAutoPauseEnabled" checked>
+                            <span>Auto-pauza karty SIM po</span>
+                        </label>
+                        <input type="number" id="simFailThreshold" step="1" min="2" max="50" value="5" style="width: 58px; text-align: center;">
+                        <span style="color: var(--text-muted); font-size: 12px;">błędach z rzędu</span>
+                    </div>
+
+                    <div class="settings-row">
+                        <label style="display: inline-flex; align-items: center; gap: 6px; cursor: pointer; font-size: 12.5px;">
+                            <input type="checkbox" id="autoRequeueFailed" checked>
+                            <span>♻️ Wracaj niedostarczone numery na koniec kolejki</span>
+                        </label>
                     </div>
                 </div>
 
@@ -868,6 +930,9 @@
         const skipDuplicates = document.getElementById('skipDuplicates');
         const obfuscationEnabled = document.getElementById('obfuscationEnabled');
         const smartGreetingEnabled = document.getElementById('smartGreetingEnabled');
+        const simAutoPauseEnabled = document.getElementById('simAutoPauseEnabled');
+        const simFailThreshold = document.getElementById('simFailThreshold');
+        const autoRequeueFailed = document.getElementById('autoRequeueFailed');
         const logArea = document.getElementById('logArea');
 
         function updateIntervalHumanHint() {
@@ -929,31 +994,118 @@
                 `Edytujesz szablony na: ${DAY_NAMES[selectedDayTab]} (${count} wariantów oddzielonych '---')`;
         }
 
-        function renderDevices(devices, sentPerSim, dailyLimit) {
+        function renderSimHealthBanner(devices, simHealth, deviceHealth) {
+            const banner = document.getElementById('simHealthAlertBanner');
+            if (!banner) return;
+            const issues = [];
+
+            (devices || []).forEach(dev => {
+                const dh = (deviceHealth || {})[String(dev.id)] || {};
+                if (dh.checked_at && dh.online === false) {
+                    issues.push({
+                        text: `🔴 <b>${escapeHtml(dev.name)}</b> jest OFFLINE (ostatnio widziany: ${escapeHtml(dh.last_seen || 'brak danych')})`,
+                        btnHtml: '',
+                    });
+                } else if ((dh.recent_failed || 0) >= 5 && (dh.recent_fail_pct || 0) >= 40) {
+                    issues.push({
+                        text: `⚠️ <b>${escapeHtml(dev.name)}</b> ma dziś <b>${dh.recent_fail_pct}% błędów</b> (${dh.recent_failed} odrzuconych z ${dh.recent_sent + dh.recent_failed} prób w bramce${dh.last_error ? ` • ${escapeHtml(dh.last_error)}` : ''})`,
+                        btnHtml: '',
+                    });
+                }
+
+                (dev.sims || []).forEach(sim => {
+                    const key = `${dev.id}_${sim.slot}`;
+                    const sh = (simHealth || {})[key] || {};
+                    if (sh.auto_disabled) {
+                        issues.push({
+                            text: `🚨 <b>${escapeHtml(sim.label)}</b> wyłączona automatycznie (${escapeHtml(sh.auto_disabled_reason || 'seria błędów wysyłki')})`,
+                            btnHtml: `<button type="button" class="btn btn-start btn-sm" onclick="toggleSimLive(${dev.id}, ${sim.slot}, true)">▶ Włącz SIM</button>`,
+                        });
+                    } else if ((sh.consecutive_failures || 0) >= 2 && sim.enabled) {
+                        issues.push({
+                            text: `⚠️ <b>${escapeHtml(sim.label)}</b>: ${sh.consecutive_failures} błędy z rzędu (${escapeHtml(sh.last_error || 'Failed')})`,
+                            btnHtml: `<button type="button" class="btn btn-secondary btn-sm" onclick="resetSimAlert(${dev.id}, ${sim.slot})">🔄 Resetuj licznik</button>`,
+                        });
+                    }
+                });
+            });
+
+            if (!issues.length) {
+                banner.style.display = 'none';
+                banner.innerHTML = '';
+                return;
+            }
+            banner.style.display = 'flex';
+            banner.innerHTML = `
+                <div style="font-weight: 700; color: var(--accent-red);">🚨 Wykryto problemy z wysyłką SMS na telefonach / kartach SIM:</div>
+                ${issues.map(it => `
+                    <div style="display: flex; justify-content: space-between; align-items: center; gap: 8px; flex-wrap: wrap;">
+                        <span>${it.text}</span>
+                        <span>${it.btnHtml}</span>
+                    </div>
+                `).join('')}
+            `;
+        }
+
+        function renderDevices(devices, sentPerSim, dailyLimit, simHealth = {}, deviceHealth = {}) {
+            renderSimHealthBanner(devices, simHealth, deviceHealth);
             const grid = document.getElementById('devicesGrid');
             grid.innerHTML = '';
 
             devices.forEach(dev => {
                 const card = document.createElement('div');
                 card.className = 'device-card';
+                const dh = deviceHealth[String(dev.id)] || null;
+                let devStatusBadges = '';
+                if (dh && dh.checked_at) {
+                    devStatusBadges += dh.online
+                        ? `<span class="dev-badge dev-online" title="Ostatnio widziany: ${escapeHtml(dh.last_seen || '')}">Online</span>`
+                        : `<span class="dev-badge dev-offline" title="Ostatnio widziany: ${escapeHtml(dh.last_seen || '')}">OFFLINE</span>`;
+                    if ((dh.recent_failed || 0) >= 3) {
+                        devStatusBadges += `<span class="dev-badge dev-failrate" title="Statystyka z ostatnich 30 prób z dziś">${dh.recent_fail_pct}% fail</span>`;
+                    }
+                }
 
                 const simsHtml = (dev.sims || []).map(sim => {
                     const key = `${dev.id}_${sim.slot}`;
                     const sentCount = sentPerSim[key] || 0;
                     const limitStr = dailyLimit > 0 ? `${sentCount} / ${dailyLimit} dziś` : `${sentCount} dziś`;
                     const isOn = !!sim.enabled;
+                    const sh = simHealth[key] || {};
+                    const consecFail = parseInt(sh.consecutive_failures || 0, 10) || 0;
+                    const failToday = parseInt(sh.failed_today || 0, 10) || 0;
+                    const isAutoOff = !!sh.auto_disabled;
+
+                    let pillCls = isOn ? 'active' : '';
+                    let dotCls = isOn ? 'dot-on' : 'dot-off';
+                    let dotTxt = isOn ? 'AKTYWNY' : 'WYŁ.';
+                    if (isAutoOff) {
+                        pillCls = 'broken';
+                        dotCls = 'dot-broken';
+                        dotTxt = 'AUTO-PAUZA';
+                    } else if (consecFail >= 2 && isOn) {
+                        pillCls = 'active warn';
+                        dotCls = 'dot-warn';
+                        dotTxt = `⚠️ ${consecFail}x FAIL`;
+                    }
+
+                    const errLine = (failToday > 0 || isAutoOff || (sh.last_error && consecFail > 0))
+                        ? `<div class="sim-err-note">${failToday > 0 ? `❌ ${failToday} fail dziś` : ''}${sh.last_error ? ` • ${escapeHtml(sh.last_error)}` : ''}</div>`
+                        : '';
+
                     return `
-                        <div class="sim-pill ${isOn ? 'active' : ''}">
+                        <div class="sim-pill ${pillCls}">
                             <div class="sim-pill-top">
                                 <button type="button" class="sim-toggle-btn" onclick="toggleSimLive(${dev.id}, ${sim.slot}, ${!isOn})">
                                     <span>SIM ${sim.slot}</span>
-                                    <span class="sim-status-dot ${isOn ? 'dot-on' : 'dot-off'}">${isOn ? 'AKTYWNY' : 'WYŁ.'}</span>
+                                    <span class="sim-status-dot ${dotCls}">${dotTxt}</span>
                                 </button>
                             </div>
                             <div class="sim-pill-bottom">
                                 <span>📊 ${limitStr}</span>
                                 <button type="button" class="btn btn-secondary btn-sm" style="padding: 1px 6px; font-size: 10.5px;" onclick="promptTestSim(${dev.id}, ${sim.slot})">🧪 Test</button>
                             </div>
+                            ${errLine}
                         </div>
                     `;
                 }).join('');
@@ -961,8 +1113,8 @@
                 card.innerHTML = `
                     <div class="device-header">
                         <div>
-                            <div class="device-name">📱 ${dev.name}</div>
-                            <span class="device-login">Login: ${dev.username}</span>
+                            <div class="device-name">📱 ${escapeHtml(dev.name)} ${devStatusBadges}</div>
+                            <span class="device-login">Login: ${escapeHtml(dev.username)}</span>
                         </div>
                         <div style="display: flex; gap: 4px;">
                             <button type="button" class="btn btn-secondary btn-sm" onclick="editDevice(${dev.id})" title="Edytuj dane telefonu">✏️</button>
@@ -975,6 +1127,32 @@
                 `;
                 grid.appendChild(card);
             });
+        }
+
+        async function runSimHealthCheck(btnEl) {
+            const origTxt = btnEl ? btnEl.innerText : '';
+            if (btnEl) { btnEl.disabled = true; btnEl.innerText = '⏳ Sprawdzam SMS-Gate...'; }
+            try {
+                await fetch('/api/sim/health-check', { method: 'POST' });
+                await fetchState();
+            } catch (e) {
+                console.error('Błąd kontroli zdrowia kart:', e);
+            } finally {
+                if (btnEl) { btnEl.disabled = false; btnEl.innerText = origTxt; }
+            }
+        }
+
+        async function resetSimAlert(deviceId, slot) {
+            try {
+                await fetch('/api/sim/reset-alert', {
+                    method: 'POST',
+                    headers: { 'Content-Type': 'application/json' },
+                    body: JSON.stringify({ device_id: deviceId, slot: slot })
+                });
+                fetchState();
+            } catch (e) {
+                console.error('Błąd resetu alertu SIM:', e);
+            }
         }
 
         async function toggleSimLive(deviceId, slot, enabled) {
@@ -1195,7 +1373,10 @@
                     active_days: activeDaysCache,
                     skip_duplicates: skipDuplicates.checked,
                     obfuscation_enabled: obfuscationEnabled.checked,
-                    smart_greeting_enabled: smartGreetingEnabled.checked
+                    smart_greeting_enabled: smartGreetingEnabled.checked,
+                    sim_auto_pause_enabled: simAutoPauseEnabled.checked,
+                    sim_fail_threshold: simFailThreshold.value,
+                    auto_requeue_failed: autoRequeueFailed.checked
                 };
 
                 await fetch('/api/save_config', {
@@ -1216,12 +1397,12 @@
             debounceTimer = setTimeout(saveConfig, 450);
         }
 
-        [csvQueueBox, dayTemplateEditor, intervalMin, intervalMax, dailyLimitPerSim, samePhoneCooldown].forEach(el => {
+        [csvQueueBox, dayTemplateEditor, intervalMin, intervalMax, dailyLimitPerSim, samePhoneCooldown, simFailThreshold].forEach(el => {
             el.addEventListener('input', debouncedSave);
             el.addEventListener('change', saveConfig);
         });
 
-        [scheduleEnabled, workdaysStart, workdaysEnd, weekendStart, weekendEnd, skipDuplicates, obfuscationEnabled, smartGreetingEnabled].forEach(el => {
+        [scheduleEnabled, workdaysStart, workdaysEnd, weekendStart, weekendEnd, skipDuplicates, obfuscationEnabled, smartGreetingEnabled, simAutoPauseEnabled, autoRequeueFailed].forEach(el => {
             el.addEventListener('change', saveConfig);
         });
 
@@ -1285,8 +1466,13 @@
                 document.getElementById('kpiSentToday').innerText = data.sent_today_total;
                 const avgWait = ((parseFloat(data.interval_min) || 180) + (parseFloat(data.interval_max) || 420)) / 2;
                 const estHours = data.queue_count > 0 ? ((data.queue_count * avgWait) / 3600).toFixed(1) : '0';
-                document.getElementById('kpiFailedToday').innerText =
-                    `Błędy dziś: ${data.failed_today} | Kolejka na ~${estHours}h wysyłki`;
+                const failCnt = data.failed_today || 0;
+                const reqCnt = data.requeued_today || 0;
+                const pendCnt = data.pending_deliveries_count || 0;
+                const failedKpiEl = document.getElementById('kpiFailedToday');
+                failedKpiEl.innerText =
+                    `Błędy dziś: ${failCnt} (wróciło: ${reqCnt}) | W toku: ${pendCnt} | ~${estHours}h`;
+                failedKpiEl.style.color = failCnt > 0 ? 'var(--accent-red)' : 'var(--text-muted)';
 
                 document.getElementById('kpiHistoryCount').innerText = data.sent_history_unique_count;
                 const blKpiEl = document.getElementById('kpiBlacklistCount');
@@ -1332,6 +1518,15 @@
                     if (data.smart_greeting_enabled !== undefined) {
                         smartGreetingEnabled.checked = !!data.smart_greeting_enabled;
                     }
+                    if (data.sim_auto_pause_enabled !== undefined) {
+                        simAutoPauseEnabled.checked = !!data.sim_auto_pause_enabled;
+                    }
+                    if (data.sim_fail_threshold !== undefined) {
+                        simFailThreshold.value = data.sim_fail_threshold;
+                    }
+                    if (data.auto_requeue_failed !== undefined) {
+                        autoRequeueFailed.checked = !!data.auto_requeue_failed;
+                    }
 
                     renderDayChips();
                     updateIntervalHumanHint();
@@ -1347,7 +1542,13 @@
 
                 // Renderowanie kart telefonów i SIM
                 devicesCache = data.devices || [];
-                renderDevices(devicesCache, data.sent_today_per_sim || {}, data.daily_limit_per_sim || 0);
+                renderDevices(
+                    devicesCache,
+                    data.sent_today_per_sim || {},
+                    data.daily_limit_per_sim || 0,
+                    data.sim_health || {},
+                    data.device_health || {}
+                );
 
                 const seq = data.active_sequence_labels || [];
                 document.getElementById('rotationPreview').innerText = seq.length > 0
