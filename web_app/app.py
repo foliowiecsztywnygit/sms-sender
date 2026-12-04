@@ -3081,7 +3081,7 @@ async def api_sim_replaced(request: Request):
         "sim_key": sim_key,
         "replaced_count": entry["replaced_count"],
         "warmup_day": w_day,
-        "effective_limit": eff_lim,
+        "effective_limit": eff_limit,
     }
 
 
