@@ -48,6 +48,7 @@ MAX_REQUEUE_PER_PHONE = 2
 
 CANARY_DEFAULT_INTERVAL_SMS = 20
 CANARY_DEFAULT_TIMEOUT_SEC = 75.0
+SIM_WARMUP_RAMP = (10, 20, 30)
 EVOLUTION_API_URL = os.environ.get("EVOLUTION_API_URL", "https://wa-evo-bro.51.68.130.22.sslip.io").rstrip("/")
 EVOLUTION_API_KEY = os.environ.get("EVOLUTION_API_KEY", "bro-wa-evo-2026-x9k4m2p7")
 CANARY_SECRET = os.environ.get("CANARY_SECRET", "bro-canary-2026")
@@ -1124,15 +1125,42 @@ def apply_obfuscation(text: str, *, strict_gsm7: bool | None = None) -> str:
 # ──────────────────────────────────────────────
 # ROTACJA KART SIM I HARMONOGRAM
 # ──────────────────────────────────────────────
+def get_effective_sim_daily_limit(sim_key: str) -> tuple[int, int]:
+    """
+    Zwraca (efektywny_limit_dzienny, dzien_rozgrzewki_1_do_3_lub_0).
+    Nowa/wymieniona karta SIM ma automatyczną rozgrzewkę: 10 -> 20 -> 30 -> pełny limit.
+    """
+    base_limit = int(state.get("daily_limit_per_sim", 0) or 0)
+    sh = (state.get("sim_health") or {}).get(sim_key) or {}
+    raw_start = str(sh.get("warmup_start_date") or "").strip()
+    if not raw_start:
+        return base_limit, 0
+    try:
+        start_d = datetime.strptime(raw_start, "%Y-%m-%d").date()
+        days_elapsed = (now_pl().date() - start_d).days
+    except ValueError:
+        return base_limit, 0
+
+    if 0 <= days_elapsed < len(SIM_WARMUP_RAMP):
+        ramp_val = SIM_WARMUP_RAMP[days_elapsed]
+        eff = min(base_limit, ramp_val) if base_limit > 0 else ramp_val
+        return eff, days_elapsed + 1
+    return base_limit, 0
+
+
 def get_interleaved_sims(devices: list[dict], check_daily_limit: bool = True) -> tuple[list[dict], bool]:
     """
     Zwraca przeplecioną listę aktywnych kart SIM:
     najpierw slot 1 każdego telefonu, potem slot 2 każdego telefonu.
     Drugi element krotki oznacza, czy są włączone karty, ale wszystkie zablokowane przez limit dzienny.
     """
+    sim_health = state.get("sim_health") or {}
     enabled_sims = []
     for dev in devices:
         for sim in dev.get("sims", []):
+            key = f"{dev['id']}_{sim['slot']}"
+            if (sim_health.get(key) or {}).get("needs_replacement"):
+                continue
             if sim.get("enabled"):
                 enabled_sims.append({
                     "device_id": int(dev["id"]),
@@ -1141,7 +1169,7 @@ def get_interleaved_sims(devices: list[dict], check_daily_limit: bool = True) ->
                     "password": dev["password"],
                     "slot": int(sim["slot"]),
                     "label": sim.get("label", f"Tel {dev['id']} – SIM {sim['slot']}"),
-                    "key": f"{dev['id']}_{sim['slot']}",
+                    "key": key,
                 })
 
     if not enabled_sims:
@@ -1155,13 +1183,18 @@ def get_interleaved_sims(devices: list[dict], check_daily_limit: bool = True) ->
     if not check_daily_limit:
         return interleaved, False
 
-    limit = int(state.get("daily_limit_per_sim", 0) or 0)
-    if limit <= 0:
-        return interleaved, False
-
     sent_per_sim = state.get("sent_today_per_sim", {})
-    available = [s for s in interleaved if int(sent_per_sim.get(s["key"], 0)) < limit]
-    if not available and interleaved:
+    available = []
+    has_unlimited = False
+    for s in interleaved:
+        eff_limit, _ = get_effective_sim_daily_limit(s["key"])
+        if eff_limit <= 0:
+            has_unlimited = True
+            available.append(s)
+        elif int(sent_per_sim.get(s["key"], 0)) < eff_limit:
+            available.append(s)
+
+    if not available and interleaved and not has_unlimited:
         return [], True
     return available, False
 
@@ -1299,6 +1332,12 @@ def _ensure_sim_health_entry_locked(sim_key: str) -> dict:
             "canary_last_ok_at": "",
             "canary_last_latency": 0.0,
             "canary_last_error": "",
+            "needs_replacement": False,
+            "replacement_reason": "",
+            "replacement_marked_at": "",
+            "replaced_count": 0,
+            "last_replaced_at": "",
+            "warmup_start_date": "",
         }
         health_map[sim_key] = entry
     else:
@@ -1307,6 +1346,12 @@ def _ensure_sim_health_entry_locked(sim_key: str) -> dict:
         entry.setdefault("canary_last_ok_at", "")
         entry.setdefault("canary_last_latency", 0.0)
         entry.setdefault("canary_last_error", "")
+        entry.setdefault("needs_replacement", False)
+        entry.setdefault("replacement_reason", "")
+        entry.setdefault("replacement_marked_at", "")
+        entry.setdefault("replaced_count", 0)
+        entry.setdefault("last_replaced_at", "")
+        entry.setdefault("warmup_start_date", "")
     return entry
 
 
@@ -1413,6 +1458,9 @@ def _handle_confirmed_delivery_result(
             entry["auto_disabled_at"] = now_pl().strftime("%H:%M:%S")
             auto_paused_reason = f"{entry['consecutive_failures']} błędów z rzędu ({clean_err})"
             entry["auto_disabled_reason"] = auto_paused_reason
+            entry["needs_replacement"] = True
+            entry["replacement_reason"] = auto_paused_reason
+            entry["replacement_marked_at"] = now_pl().strftime("%d.%m %H:%M")
 
         save_state()
 
@@ -1684,6 +1732,10 @@ def _disable_sim_with_canary_reason_locked(device_id: int, slot: int, status_cod
         entry["auto_disabled"] = True
         entry["auto_disabled_at"] = now_pl().strftime("%H:%M:%S")
         entry["auto_disabled_reason"] = reason
+    if status_code in ("SHADOW_BANNED", "HARD_FAIL"):
+        entry["needs_replacement"] = True
+        entry["replacement_reason"] = reason
+        entry["replacement_marked_at"] = now_pl().strftime("%d.%m %H:%M")
     return sim_label
 
 
@@ -2627,6 +2679,18 @@ async def get_state():
 
         active_sims, all_hit_limit = get_interleaved_sims(state["devices"], check_daily_limit=True)
         rem_sec = max(0, int(state.get("next_send_at", 0) - time.time())) if state.get("next_send_at", 0) > 0 else 0
+        eff_limits: dict[str, int] = {}
+        warmup_days: dict[str, int] = {}
+        needing_repl = 0
+        sim_health_map = state.get("sim_health", {}) or {}
+        for dev in state.get("devices") or []:
+            for sim in dev.get("sims") or []:
+                s_key = f"{dev['id']}_{sim['slot']}"
+                eff_lim, w_day = get_effective_sim_daily_limit(s_key)
+                eff_limits[s_key] = eff_lim
+                warmup_days[s_key] = w_day
+                if (sim_health_map.get(s_key) or {}).get("needs_replacement"):
+                    needing_repl += 1
 
         return JSONResponse({
             "status": state["status"],
@@ -2673,6 +2737,9 @@ async def get_state():
             "sim_fail_threshold": state.get("sim_fail_threshold", 5),
             "auto_requeue_failed": state.get("auto_requeue_failed", True),
             "sim_health": state.get("sim_health", {}),
+            "effective_sim_limits": eff_limits,
+            "sim_warmup_days": warmup_days,
+            "sims_needing_replacement_count": needing_repl,
             "device_health": state.get("device_health", {}),
             "canary_enabled": state.get("canary_enabled", True),
             "canary_interval_sms": state.get("canary_interval_sms", CANARY_DEFAULT_INTERVAL_SMS),
@@ -2893,11 +2960,129 @@ async def toggle_sim(request: Request):
                 entry["auto_disabled_at"] = ""
                 entry["auto_disabled_reason"] = ""
                 entry["last_error"] = ""
+                entry["needs_replacement"] = False
+                entry["replacement_reason"] = ""
+                entry["replacement_marked_at"] = ""
         icon = "🟢 Włączono" if new_state else "⚪ Wyłączono"
         _log(f"{icon} w locie kartę: {changed_label}")
         save_state()
         return {"status": "ok", "enabled": new_state}
     return {"status": "error", "message": "Nie znaleziono karty SIM."}
+
+
+@app.post("/api/sim/mark-replacement")
+async def api_sim_mark_replacement(request: Request):
+    """Oznacza kartę SIM jako 'DO WYMIANY' (lub cofa oznaczenie)."""
+    data = await request.json()
+    dev_id = int(data.get("device_id", 0))
+    slot = int(data.get("slot", 1))
+    needs_repl = bool(data.get("needs_replacement", True))
+    reason = str(data.get("reason") or "").strip()
+
+    sim_key = f"{dev_id}_{slot}"
+    sim_label = f"Tel {dev_id} – SIM {slot}"
+    found = False
+
+    with state_lock:
+        for dev in state.get("devices") or []:
+            if int(dev.get("id", -1)) == dev_id:
+                for sim in dev.get("sims") or []:
+                    if int(sim.get("slot", -1)) == slot:
+                        found = True
+                        sim_label = sim.get("label", sim_label)
+                        if needs_repl:
+                            sim["enabled"] = False
+                        break
+        if not found:
+            return {"status": "error", "message": "Nie znaleziono karty SIM."}
+
+        entry = _ensure_sim_health_entry_locked(sim_key)
+        if needs_repl:
+            entry["needs_replacement"] = True
+            entry["replacement_reason"] = reason or "Oznaczono ręcznie do wymiany"
+            entry["replacement_marked_at"] = now_pl().strftime("%d.%m %H:%M")
+        else:
+            entry["needs_replacement"] = False
+            entry["replacement_reason"] = ""
+            entry["replacement_marked_at"] = ""
+        save_state()
+
+    if needs_repl:
+        _log(f"🔁 Oznaczono kartę {sim_label} DO WYMIANY ({entry['replacement_reason']}).")
+    else:
+        _log(f"↩️ Cofnięto oznaczenie wymiany dla karty {sim_label}.")
+    return {"status": "ok", "sim_key": sim_key, "needs_replacement": needs_repl}
+
+
+@app.post("/api/sim/replaced")
+async def api_sim_replaced(request: Request):
+    """Potwierdza włożenie nowej karty SIM: czyści historię awarii i opcjonalnie uruchamia 3-dniową rozgrzewkę."""
+    data = await request.json()
+    dev_id = int(data.get("device_id", 0))
+    slot = int(data.get("slot", 1))
+    new_phone_raw = str(data.get("new_phone_number") or "").strip()
+    enable_now = bool(data.get("enable_now", True))
+    start_warmup = bool(data.get("start_warmup", True))
+
+    sim_key = f"{dev_id}_{slot}"
+    sim_label = f"Tel {dev_id} – SIM {slot}"
+    norm_new = (normalize_blacklist_phone(new_phone_raw) or new_phone_raw) if new_phone_raw else ""
+
+    with state_lock:
+        found = False
+        for dev in state.get("devices") or []:
+            if int(dev.get("id", -1)) == dev_id:
+                for sim in dev.get("sims") or []:
+                    if int(sim.get("slot", -1)) == slot:
+                        found = True
+                        sim_label = sim.get("label", sim_label)
+                        if enable_now:
+                            sim["enabled"] = True
+                        break
+        if not found:
+            return {"status": "error", "message": "Nie znaleziono karty SIM."}
+
+        entry = _ensure_sim_health_entry_locked(sim_key)
+        entry["needs_replacement"] = False
+        entry["replacement_reason"] = ""
+        entry["replacement_marked_at"] = ""
+        entry["auto_disabled"] = False
+        entry["auto_disabled_at"] = ""
+        entry["auto_disabled_reason"] = ""
+        entry["consecutive_failures"] = 0
+        entry["failed_today"] = 0
+        entry["sent_ok_today"] = 0
+        entry["last_state"] = ""
+        entry["last_error"] = ""
+        entry["canary_status"] = ""
+        entry["canary_last_error"] = ""
+        entry["replaced_count"] = int(entry.get("replaced_count", 0) or 0) + 1
+        entry["last_replaced_at"] = now_pl().strftime("%d.%m %H:%M")
+        entry["warmup_start_date"] = now_pl().strftime("%Y-%m-%d") if start_warmup else ""
+
+        per_sim = state.setdefault("sent_today_per_sim", {})
+        if isinstance(per_sim, dict):
+            per_sim[sim_key] = 0
+
+        nums = state.setdefault("sim_phone_numbers", {})
+        if isinstance(nums, dict):
+            if norm_new:
+                nums[sim_key] = norm_new
+            else:
+                nums.pop(sim_key, None)
+
+        save_state()
+
+    warmup_note = " + start 3-dniowej rozgrzewki (10→20→30 SMS)" if start_warmup else ""
+    _log(f"✅ Wymieniono kartę {sim_label} (wymiana #{entry['replaced_count']}){warmup_note}.")
+    eff_limit, w_day = get_effective_sim_daily_limit(sim_key)
+    return {
+        "status": "ok",
+        "sim_key": sim_key,
+        "replaced_count": entry["replaced_count"],
+        "warmup_day": w_day,
+        "effective_limit": eff_lim,
+    }
 
 
 @app.post("/api/sim/health-check")

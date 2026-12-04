@@ -619,6 +619,7 @@
             </div>
 
             <div id="simHealthAlertBanner" class="sim-health-alert" style="display: none;"></div>
+            <div id="simReplacementBanner" class="sim-health-alert" style="display: none; border-color: var(--accent-yellow); background: rgba(249, 226, 175, 0.1);"></div>
 
             <div id="devicesGrid" class="devices-grid"></div>
 
@@ -1167,8 +1168,56 @@
             `;
         }
 
-        function renderDevices(devices, sentPerSim, dailyLimit, simHealth = {}, deviceHealth = {}, simPhoneNumbers = {}, simSmsgateHints = {}) {
+        function renderSimReplacementBanner(devices, simHealth, simPhoneNumbers, simSmsgateHints) {
+            const banner = document.getElementById('simReplacementBanner');
+            if (!banner) return;
+            const toReplace = [];
+            (devices || []).forEach(dev => {
+                (dev.sims || []).forEach(sim => {
+                    const key = `${dev.id}_${sim.slot}`;
+                    const sh = (simHealth || {})[key] || {};
+                    if (!sh.needs_replacement) return;
+                    const hint = (simSmsgateHints || {})[key] || {};
+                    const knownPhone = (simPhoneNumbers || {})[key] || '';
+                    const meta = [hint.carrier || '', knownPhone || hint.masked_phone || ''].filter(Boolean).join(' • ');
+                    toReplace.push({
+                        devId: dev.id,
+                        slot: sim.slot,
+                        label: sim.label || `Tel ${dev.id} – SIM ${sim.slot}`,
+                        meta: meta,
+                        reason: sh.replacement_reason || 'Karta zablokowana / wymaga wymiany',
+                        markedAt: sh.replacement_marked_at || '',
+                    });
+                });
+            });
+
+            if (!toReplace.length) {
+                banner.style.display = 'none';
+                banner.innerHTML = '';
+                return;
+            }
+
+            banner.style.display = 'flex';
+            banner.innerHTML = `
+                <div style="font-weight: 700; color: var(--accent-yellow);">🔁 Karty SIM oznaczone DO WYMIANY (${toReplace.length}) — nie biorą udziału w wysyłce:</div>
+                ${toReplace.map(item => `
+                    <div style="display: flex; justify-content: space-between; align-items: center; gap: 8px; flex-wrap: wrap;">
+                        <span>
+                            <b>${escapeHtml(item.label)}</b>${item.meta ? ` (${escapeHtml(item.meta)})` : ''} —
+                            ${escapeHtml(item.reason)}${item.markedAt ? ` <span style="color: var(--text-muted);">[${escapeHtml(item.markedAt)}]</span>` : ''}
+                        </span>
+                        <span style="display: flex; gap: 5px;">
+                            <button type="button" class="btn btn-start btn-sm" onclick="markSimReplaced(${item.devId}, ${item.slot})">✅ Karta wymieniona (Nowa SIM)</button>
+                            <button type="button" class="btn btn-secondary btn-sm" onclick="clearSimReplacement(${item.devId}, ${item.slot})">✖ Cofnij</button>
+                        </span>
+                    </div>
+                `).join('')}
+            `;
+        }
+
+        function renderDevices(devices, sentPerSim, dailyLimit, simHealth = {}, deviceHealth = {}, simPhoneNumbers = {}, simSmsgateHints = {}, effectiveSimLimits = {}, simWarmupDays = {}) {
             renderSimHealthBanner(devices, simHealth, deviceHealth);
+            renderSimReplacementBanner(devices, simHealth, simPhoneNumbers, simSmsgateHints);
             const grid = document.getElementById('devicesGrid');
             grid.innerHTML = '';
 
@@ -1189,12 +1238,15 @@
                 const simsHtml = (dev.sims || []).map(sim => {
                     const key = `${dev.id}_${sim.slot}`;
                     const sentCount = sentPerSim[key] || 0;
-                    const limitStr = dailyLimit > 0 ? `${sentCount} / ${dailyLimit} dziś` : `${sentCount} dziś`;
+                    const effLim = (effectiveSimLimits && effectiveSimLimits[key] !== undefined) ? effectiveSimLimits[key] : dailyLimit;
+                    const warmupDay = (simWarmupDays && simWarmupDays[key]) ? parseInt(simWarmupDays[key], 10) : 0;
+                    const limitStr = effLim > 0 ? `${sentCount} / ${effLim} dziś` : `${sentCount} dziś`;
                     const isOn = !!sim.enabled;
                     const sh = simHealth[key] || {};
                     const consecFail = parseInt(sh.consecutive_failures || 0, 10) || 0;
                     const failToday = parseInt(sh.failed_today || 0, 10) || 0;
                     const isAutoOff = !!sh.auto_disabled;
+                    const needsRepl = !!sh.needs_replacement;
                     const canarySt = sh.canary_status || '';
                     const hint = simSmsgateHints[key] || {};
                     const knownPhone = simPhoneNumbers[key] || '';
@@ -1204,7 +1256,11 @@
                     let pillCls = isOn ? 'active' : '';
                     let dotCls = isOn ? 'dot-on' : 'dot-off';
                     let dotTxt = isOn ? 'AKTYWNY' : 'WYŁ.';
-                    if (isAutoOff) {
+                    if (needsRepl) {
+                        pillCls = 'broken';
+                        dotCls = 'dot-broken';
+                        dotTxt = '🔁 DO WYMIANY';
+                    } else if (isAutoOff) {
                         pillCls = 'broken';
                         dotCls = 'dot-broken';
                         dotTxt = canarySt === 'SHADOW_BANNED' ? 'SHADOW-BAN' : 'AUTO-PAUZA';
@@ -1225,8 +1281,17 @@
                         canaryBadge = `<span style="font-size: 10.5px; color: var(--accent-red); font-weight: 700;">❌ Twardy blok</span>`;
                     }
 
-                    const errLine = (failToday > 0 || isAutoOff || (sh.last_error && consecFail > 0) || sh.canary_last_error)
-                        ? `<div class="sim-err-note">${failToday > 0 ? `❌ ${failToday} fail dziś` : ''}${sh.last_error ? ` • ${escapeHtml(sh.last_error)}` : ''}</div>`
+                    const warmupBadge = warmupDay > 0
+                        ? `<span style="font-size: 10.5px; color: var(--accent-yellow); font-weight: 700;">🔥 Rozgrzewka D${warmupDay}/3 (limit ${effLim}/dzień)</span>`
+                        : '';
+
+                    const replActionBtn = needsRepl
+                        ? `<button type="button" class="btn btn-start btn-sm" style="padding: 1px 6px; font-size: 10px;" onclick="markSimReplaced(${dev.id}, ${sim.slot})" title="Potwierdź włożenie nowej karty SIM (start rozgrzewki)">✅ Wymieniona</button>`
+                        : `<button type="button" class="btn btn-secondary btn-sm" style="padding: 1px 5px; font-size: 10px;" onclick="markSimForReplacement(${dev.id}, ${sim.slot})" title="Oznacz tę kartę jako spaloną / do wymiany">🔁</button>`;
+
+                    const errText = needsRepl ? (sh.replacement_reason || sh.last_error || '') : (sh.last_error || '');
+                    const errLine = (failToday > 0 || isAutoOff || needsRepl || (sh.last_error && consecFail > 0) || sh.canary_last_error)
+                        ? `<div class="sim-err-note">${failToday > 0 ? `❌ ${failToday} fail dziś` : ''}${errText ? `${failToday > 0 ? ' • ' : ''}${escapeHtml(errText)}` : ''}</div>`
                         : '';
 
                     return `
@@ -1241,12 +1306,14 @@
                                 <span>${carrierDisplay}${escapeHtml(phoneDisplay)}</span>
                                 <button type="button" class="btn btn-secondary btn-sm" style="padding: 0 5px; font-size: 10px;" onclick="editSimPhone(${dev.id}, ${sim.slot}, '${escapeHtml(knownPhone)}')" title="Wpisz lub popraw numer telefonu tej karty SIM">📞</button>
                             </div>
+                            ${warmupBadge}
                             ${canaryBadge}
                             <div class="sim-pill-bottom">
                                 <span>📊 ${limitStr}</span>
                                 <div style="display: flex; gap: 3px;">
+                                    ${replActionBtn}
                                     <button type="button" class="btn btn-secondary btn-sm" style="padding: 1px 5px; font-size: 10.5px;" onclick="runCanaryForSim(${dev.id}, ${sim.slot})" title="Wyślij test między telefonami [CHK] z tej karty">🐤</button>
-                                    <button type="button" class="btn btn-secondary btn-sm" style="padding: 1px 6px; font-size: 10.5px;" onclick="promptTestSim(${dev.id}, ${sim.slot})">🧪 Test</button>
+                                    <button type="button" class="btn btn-secondary btn-sm" style="padding: 1px 6px; font-size: 10.5px;" onclick="promptTestSim(${dev.id}, ${sim.slot})">🧪</button>
                                 </div>
                             </div>
                             ${errLine}
@@ -1297,6 +1364,47 @@
             } catch (e) {
                 console.error('Błąd resetu alertu SIM:', e);
             }
+        }
+
+        async function markSimForReplacement(deviceId, slot) {
+            const reason = prompt(`Podaj powód oznaczenia Tel ${deviceId} – SIM ${slot} DO WYMIANY (opcjonalnie):`, 'Blokada operatora / shadow-ban');
+            if (reason === null) return;
+            await fetch('/api/sim/mark-replacement', {
+                method: 'POST',
+                headers: { 'Content-Type': 'application/json' },
+                body: JSON.stringify({ device_id: deviceId, slot: slot, needs_replacement: true, reason: reason.trim() })
+            });
+            fetchState();
+        }
+
+        async function clearSimReplacement(deviceId, slot) {
+            await fetch('/api/sim/mark-replacement', {
+                method: 'POST',
+                headers: { 'Content-Type': 'application/json' },
+                body: JSON.stringify({ device_id: deviceId, slot: slot, needs_replacement: false })
+            });
+            fetchState();
+        }
+
+        async function markSimReplaced(deviceId, slot) {
+            const newPhone = prompt(`Włożyłeś nową kartę do Tel ${deviceId} – SIM ${slot}?\nWpisz nowy numer telefonu (opcjonalnie, można zostawić puste) i kliknij OK.\nSystem wyzeruje błędy i włączy bezpieczną 3-dniową rozgrzewkę (10 -> 20 -> 30 -> pełny limit):`, '');
+            if (newPhone === null) return;
+            const res = await fetch('/api/sim/replaced', {
+                method: 'POST',
+                headers: { 'Content-Type': 'application/json' },
+                body: JSON.stringify({
+                    device_id: deviceId,
+                    slot: slot,
+                    new_phone_number: newPhone.trim(),
+                    enable_now: true,
+                    start_warmup: true
+                })
+            });
+            const data = await res.json();
+            if (data.status === 'error') {
+                alert(data.message);
+            }
+            fetchState();
         }
 
         async function toggleSimLive(deviceId, slot, enabled) {
@@ -1728,7 +1836,9 @@
                     data.sim_health || {},
                     data.device_health || {},
                     data.sim_phone_numbers || {},
-                    data.sim_smsgate_hints || {}
+                    data.sim_smsgate_hints || {},
+                    data.effective_sim_limits || {},
+                    data.sim_warmup_days || {}
                 );
                 renderCanaryHistory(data.pending_canaries || [], data.canary_history || []);
                 renderWhatsappQuickState(data);

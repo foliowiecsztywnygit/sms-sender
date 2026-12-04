@@ -401,6 +401,7 @@ def test_canary_shadow_ban_hard_fail_and_auto_discovery(
     assert res_poll_late["shadow_banned"] == 1
     assert app.state["sim_health"]["1_2"]["canary_status"] == "SHADOW_BANNED"
     assert app.state["sim_health"]["1_2"]["auto_disabled"] is True
+    assert app.state["sim_health"]["1_2"]["needs_replacement"] is True
     dev1 = next(d for d in app.state["devices"] if d["id"] == 1)
     assert next(s for s in dev1["sims"] if s["slot"] == 2)["enabled"] is False
 
@@ -416,4 +417,66 @@ def test_canary_shadow_ban_hard_fail_and_auto_discovery(
     res_poll_fail = app.process_pending_canaries_once(now_ts=time.time() + 5.0)
     assert res_poll_fail["failed"] == 1
     assert app.state["sim_health"]["1_1"]["canary_status"] == "HARD_FAIL"
+    assert app.state["sim_health"]["1_1"]["needs_replacement"] is True
     assert next(s for s in dev1["sims"] if s["slot"] == 1)["enabled"] is False
+
+
+def test_sim_replacement_marking_and_3day_warmup(isolated_samograj) -> None:
+    from datetime import timedelta
+
+    app = isolated_samograj
+    app.state["daily_limit_per_sim"] = 40
+    app.state["sim_phone_numbers"] = {"2_1": "+48500111999"}
+    app.state["sent_today_per_sim"] = {"2_1": 15}
+
+    with TestClient(app.app) as client:
+        # 1. Ręczne oznaczenie Tel 2 SIM 1 jako DO WYMIANY wyłącza SIM i wyklucza z get_interleaved_sims
+        r_mark = client.post(
+            "/api/sim/mark-replacement",
+            json={"device_id": 2, "slot": 1, "needs_replacement": True, "reason": "Shadow-ban Orange"},
+        )
+        assert r_mark.status_code == 200
+        assert app.state["sim_health"]["2_1"]["needs_replacement"] is True
+        dev2 = next(d for d in app.state["devices"] if d["id"] == 2)
+        assert next(s for s in dev2["sims"] if s["slot"] == 1)["enabled"] is False
+
+        active_keys = [s["key"] for s in app.get_interleaved_sims(app.state["devices"], check_daily_limit=False)[0]]
+        assert "2_1" not in active_keys
+
+        # 2. Potwierdzenie wymiany na nową SIM -> zeruje błędy i stary numer, włącza SIM i startuje rozgrzewkę D1 (limit 10)
+        r_rep = client.post(
+            "/api/sim/replaced",
+            json={"device_id": 2, "slot": 1, "new_phone_number": "600888777", "enable_now": True, "start_warmup": True},
+        )
+        assert r_rep.status_code == 200
+        j_rep = r_rep.json()
+        assert j_rep["replaced_count"] == 1
+        assert j_rep["warmup_day"] == 1
+        assert j_rep["effective_limit"] == 10
+        assert app.state["sim_health"]["2_1"]["needs_replacement"] is False
+        assert app.state["sim_phone_numbers"]["2_1"] == "+48600888777"
+        assert app.state["sent_today_per_sim"]["2_1"] == 0
+
+        # Sprawdź egzekwowanie limitu rozgrzewki w get_interleaved_sims
+        app.state["sent_today_per_sim"]["2_1"] = 10
+        avail_keys = [s["key"] for s in app.get_interleaved_sims(app.state["devices"], check_daily_limit=True)[0]]
+        assert "2_1" not in avail_keys  # Limit D1 = 10 osiągnięty!
+
+        # Dzień 2 (wczorajsza data startu) -> limit 20, Dzień 3 -> 30, Dzień 4 -> 40 (koniec rozgrzewki)
+        today_d = app.now_pl().date()
+        app.state["sim_health"]["2_1"]["warmup_start_date"] = (today_d - timedelta(days=1)).strftime("%Y-%m-%d")
+        assert app.get_effective_sim_daily_limit("2_1") == (20, 2)
+        avail_keys_d2 = [s["key"] for s in app.get_interleaved_sims(app.state["devices"], check_daily_limit=True)[0]]
+        assert "2_1" in avail_keys_d2
+
+        app.state["sim_health"]["2_1"]["warmup_start_date"] = (today_d - timedelta(days=2)).strftime("%Y-%m-%d")
+        assert app.get_effective_sim_daily_limit("2_1") == (30, 3)
+
+        app.state["sim_health"]["2_1"]["warmup_start_date"] = (today_d - timedelta(days=3)).strftime("%Y-%m-%d")
+        assert app.get_effective_sim_daily_limit("2_1") == (40, 0)
+
+        # Stan /api/state zwraca licznik i efektywne limity
+        st = client.get("/api/state").json()
+        assert st["sims_needing_replacement_count"] == 0
+        assert st["effective_sim_limits"]["2_1"] == 40
+        assert st["sim_warmup_days"]["2_1"] == 0
