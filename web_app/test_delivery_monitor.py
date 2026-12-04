@@ -36,6 +36,7 @@ def isolated_samograj(tmp_path: Path, monkeypatch: pytest.MonkeyPatch):
     monkeypatch.setattr(samograj_app, "OUTBOUND_SMS_LOG_FILE", tmp_path / "outbound_cold_sms.jsonl")
     monkeypatch.setattr(samograj_app, "blacklist_sync_loop", lambda: None)
     monkeypatch.setattr(samograj_app, "delivery_monitor_loop", lambda: None)
+    monkeypatch.setattr(samograj_app, "whatsapp_worker_loop", lambda: None)
     monkeypatch.setattr(samograj_app, "ensure_worker_running", lambda: None)
 
     orig_state = copy.deepcopy(samograj_app.state)
@@ -298,3 +299,121 @@ def test_device_test_endpoint_reports_real_phone_failure_and_success(
         j_ok = r_ok.json()
         assert j_ok["status"] == "ok"
         assert j_ok["delivery_state"] == "Sent"
+
+
+def test_v8_templates_strict_single_segment_gsm7(isolated_samograj) -> None:
+    app = isolated_samograj
+    dt_day = app.now_pl().replace(hour=12, minute=0)
+    dt_eve = app.now_pl().replace(hour=20, minute=0)
+
+    # Sprawdź zarówno fallback (pusta nazwa), jak i maksymalną dozwoloną nazwę obiektu (22 zn.) + bardzo długą nazwę z CSV
+    names = ["", "Willa Pod Gwiazdami 12", "Bardzo Długi Ośrodek Wypoczynkowy Sp. z o.o. w Zakopanem"]
+    for day_key, raw in app.DEFAULT_DAILY_TEMPLATES.items():
+        variants = [v.strip() for v in raw.split("---") if v.strip()]
+        assert len(variants) == 6
+        for tpl in variants:
+            for nm in names:
+                clean_nm = app._clean_lead_name_for_sms(nm)
+                for dt_val in (dt_day, dt_eve):
+                    spun = app.resolve_spintax(tpl, {"name": clean_nm, "city": "Zakopane", "dt": dt_val})
+                    final = app.apply_obfuscation(spun, strict_gsm7=True)
+                    seg = app.count_sms_segments(final)
+                    assert seg["encoding"] == "GSM-7", f"Day {day_key} non-GSM7: {final}"
+                    assert seg["segments"] == 1, f"Day {day_key} >1 seg ({seg}): {final}"
+                    assert seg["chars"] <= 160
+                    low = final.lower()
+                    assert "blik" not in low
+                    assert "prowizj" not in low
+
+
+def test_canary_shadow_ban_hard_fail_and_auto_discovery(
+    isolated_samograj,
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    app = isolated_samograj
+    app.state["canary_secret"] = "test-secret"
+    app.state["canary_timeout_sec"] = 60.0
+    app.state["canary_receiver_fallback"] = "+48500111222"
+    app.state["pending_canaries"] = []
+    app.state["canary_history"] = []
+    app.state["sim_phone_numbers"] = {}
+
+    counter = {"idx": 0}
+    mock_msgs: dict[str, dict] = {}
+
+    def fake_post(url: str, json=None, auth=None, timeout=None):
+        counter["idx"] += 1
+        mid = f"can-msg-{counter['idx']}"
+        mock_msgs[mid] = {"id": mid, "state": "Delivered", "recipients": [{"state": "Delivered"}]}
+        return FakeResponse(202, {"id": mid, "state": "Pending"})
+
+    def fake_get(url: str, params=None, auth=None, timeout=None):
+        mid = url.rsplit("/", 1)[-1]
+        if mid in mock_msgs:
+            return FakeResponse(200, mock_msgs[mid])
+        return FakeResponse(404, {})
+
+    monkeypatch.setattr(app.requests, "post", fake_post)
+    monkeypatch.setattr(app.requests, "get", fake_get)
+
+    # 1. Wyślij kanarka z Tel 2 SIM 1 -> dotrze fizycznie przez /api/canary/inbound -> VERIFIED_OK + auto-discovery numeru
+    res1 = app.send_canary_for_sim(2, 1)
+    assert res1["status"] == "ok"
+    tok1 = res1["canary"]["canary_id"]
+
+    with TestClient(app.app) as client:
+        # Zwykły SMS nie jest kanarkiem -> is_canary=False (idzie do Chatwoota)
+        r_norm = client.post("/api/canary/inbound", json={
+            "secret": "test-secret",
+            "from_phone": "+48601999888",
+            "to_device_id": 1,
+            "to_sim": 1,
+            "text": "Dziekuje, poprosze o link",
+        })
+        assert r_norm.status_code == 200
+        assert r_norm.json()["is_canary"] is False
+
+        # Kanarek [CHK-...] -> is_canary=True, matched=True, zapisuje odkryty numer dla 2_1
+        r_can = client.post("/api/canary/inbound", json={
+            "secret": "test-secret",
+            "from_phone": "+48500222333",
+            "to_device_id": 1,
+            "to_sim": 1,
+            "text": res1["canary"]["text"],
+        })
+        assert r_can.status_code == 200
+        j_can = r_can.json()
+        assert j_can["is_canary"] is True
+        assert j_can["matched"] is True
+        assert app.state["sim_phone_numbers"]["2_1"] == "+48500222333"
+        assert app.state["sim_health"]["2_1"]["canary_status"] == "VERIFIED_OK"
+
+    # 2. Wyślij kanarka z Tel 1 SIM 2: API mówi Delivered, ale SMS fizycznie NIE dociera przez >75s -> SHADOW_BANNED + AUTO-PAUZA!
+    res2 = app.send_canary_for_sim(1, 2)
+    assert res2["status"] == "ok"
+    # Pierwsze sprawdzenie w T+10s aktualizuje api_state = Delivered, ale jeszcze przed timeoutem
+    res_poll_early = app.process_pending_canaries_once(now_ts=time.time() + 10.0)
+    assert res_poll_early["shadow_banned"] == 0
+    assert app.state["pending_canaries"][0]["api_state"] == "Delivered"
+
+    # Po upływie timeoutu (>60s) bez /api/canary/inbound -> SHADOW_BANNED i wyłącza Tel 1 SIM 2
+    res_poll_late = app.process_pending_canaries_once(now_ts=time.time() + 80.0)
+    assert res_poll_late["shadow_banned"] == 1
+    assert app.state["sim_health"]["1_2"]["canary_status"] == "SHADOW_BANNED"
+    assert app.state["sim_health"]["1_2"]["auto_disabled"] is True
+    dev1 = next(d for d in app.state["devices"] if d["id"] == 1)
+    assert next(s for s in dev1["sims"] if s["slot"] == 2)["enabled"] is False
+
+    # 3. Kanarek z Tel 1 SIM 1: API zwraca Failed -> HARD_FAIL i auto-pauza
+    res3 = app.send_canary_for_sim(1, 1)
+    assert res3["status"] == "ok"
+    mid3 = res3["canary"]["msg_id"]
+    mock_msgs[mid3] = {
+        "id": mid3,
+        "state": "Failed",
+        "recipients": [{"state": "Failed", "error": "RESULT_ERROR_GENERIC_FAILURE"}],
+    }
+    res_poll_fail = app.process_pending_canaries_once(now_ts=time.time() + 5.0)
+    assert res_poll_fail["failed"] == 1
+    assert app.state["sim_health"]["1_1"]["canary_status"] == "HARD_FAIL"
+    assert next(s for s in dev1["sims"] if s["slot"] == 1)["enabled"] is False

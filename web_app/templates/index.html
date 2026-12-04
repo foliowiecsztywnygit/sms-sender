@@ -628,6 +628,56 @@
             </div>
         </div>
 
+        <!-- 3B. SPRAWDZARKA MIĘDZY TELEFONAMI (AUDYT DOSTARCZALNOŚCI I SHADOW-BAN) -->
+        <div class="section-card" style="border-color: rgba(137, 180, 250, 0.45);">
+            <div class="section-header">
+                <div class="section-title">
+                    <span>🐤 Sprawdzarka między telefonami (Wykrywanie cichego Shadow-Banu Orange/SIM)</span>
+                    <span style="font-size: 11px; background: rgba(137, 180, 250, 0.18); color: var(--accent-blue); padding: 2px 8px; border-radius: 4px; font-weight: 700;">Auto-odbiór przez SMS-Bridge</span>
+                </div>
+                <div style="display: flex; gap: 6px; flex-wrap: wrap;">
+                    <button type="button" class="btn btn-start btn-sm" onclick="runCanaryAuditAll(false, this)" title="Wysyła cichy test [CHK] z każdej włączonej karty na inny telefon i sprawdza fizyczny odbiór">🔍 Audyt aktywnych kart SIM</button>
+                    <button type="button" class="btn btn-secondary btn-sm" onclick="runCanaryAuditAll(true, this)" title="Testuje również wyłączone karty SIM na telefonach online">🧪 Audyt WSZYSTKICH (łącznie z wył.)</button>
+                </div>
+            </div>
+
+            <div class="settings-grid">
+                <div class="settings-box">
+                    <div class="settings-row">
+                        <label style="display: inline-flex; align-items: center; gap: 6px; cursor: pointer; font-size: 12.5px; font-weight: 600;">
+                            <input type="checkbox" id="canaryEnabled" checked>
+                            <span>Automatyczny kanarek co</span>
+                        </label>
+                        <input type="number" id="canaryIntervalSms" step="5" min="5" max="200" value="20" style="width: 60px; text-align: center;">
+                        <span style="font-size: 12px; color: var(--text-muted);">SMS z karty | Timeout:</span>
+                        <input type="number" id="canaryTimeoutSec" step="5" min="20" max="300" value="75" style="width: 60px; text-align: center;">
+                        <span style="font-size: 12px; color: var(--text-muted);">s</span>
+                    </div>
+                    <div class="settings-row">
+                        <label style="display: inline-flex; align-items: center; gap: 6px; cursor: pointer; font-size: 12.5px; color: var(--accent-red); font-weight: 600;">
+                            <input type="checkbox" id="canaryAutoPauseShadowban" checked>
+                            <span>🚨 Auto-pauza karty SIM, gdy SMS ze statusem Sent/Delivered nie dotrze fizycznie</span>
+                        </label>
+                    </div>
+                    <div class="settings-row">
+                        <span style="font-size: 12px; font-weight: 600; color: var(--accent-cyan);">Numer odbiornika startowego (wystarczy 1 numer z innego SIM):</span>
+                        <input type="text" id="canaryReceiverFallback" placeholder="np. 500111222" style="width: 145px; text-align: left;">
+                        <button type="button" class="btn btn-secondary btn-sm" onclick="saveCanaryFallback()">💾 Zapisz</button>
+                    </div>
+                    <div style="font-size: 11.5px; color: var(--text-muted);">
+                        💡 Wystarczy podać numer 1 działającego telefonu (np. Tel 1 SIM 1), a system sam odkryje numery pozostałych telefonów podczas audytu i nie wpuści testów `[CHK]` do Chatwoota.
+                    </div>
+                </div>
+
+                <div class="settings-box">
+                    <div style="font-weight: 700; font-size: 12.5px; color: var(--accent-cyan);">📋 Ostatnie testy Kanarka (API vs Fizyczny odbiór)</div>
+                    <div id="canaryHistoryBox" style="max-height: 155px; overflow-y: auto; display: flex; flex-direction: column; gap: 4px; font-size: 11.5px;">
+                        <div style="color: var(--text-muted);">Brak wykonanych testów kanarka w tej sesji.</div>
+                    </div>
+                </div>
+            </div>
+        </div>
+
         <!-- 4. ODSTĘPY CZASOWE, LIMITY I HARMONOGRAM DOBOWY (7 DNI W TYGODNIU) -->
         <div class="section-card">
             <div class="section-header">
@@ -722,7 +772,10 @@
                             <input type="checkbox" id="skipDuplicates" checked> 🛡️ Pomijaj numery z bazy wysłanych
                         </label>
                         <label style="display: inline-flex; align-items: center; gap: 6px; cursor: pointer; font-size: 12.5px;">
-                            <input type="checkbox" id="obfuscationEnabled" checked> 🔀 Obfuskacja anty-spamowa (chroni URL)
+                            <input type="checkbox" id="obfuscationEnabled" checked> 🔀 Delikatna wariacja (chroni URL)
+                        </label>
+                        <label style="display: inline-flex; align-items: center; gap: 6px; cursor: pointer; font-size: 12.5px; color: var(--accent-green); font-weight: 600;">
+                            <input type="checkbox" id="gsm7StrictEnabled" checked> 📏 Czysty GSM-7 (1 segment ≤160 zn., zero ogonków)
                         </label>
                         <label style="display: inline-flex; align-items: center; gap: 6px; cursor: pointer; font-size: 12.5px; color: var(--accent-yellow); font-weight: 600;">
                             <input type="checkbox" id="smartGreetingEnabled" checked> 🕒 Inteligentne powitanie (Dzień dobry w dzień / Dobry wieczór od 17:00)
@@ -777,15 +830,15 @@
             <div class="section-header">
                 <div class="section-title">
                     <span>📅 Skrypty SMS na 7 Dni Tygodnia (Samograj sam przełącza skrypt o północy zgodnie z dniem tygodnia)</span>
-                    <span style="font-size: 11px; background: rgba(166, 227, 161, 0.2); color: var(--accent-green); padding: 2px 8px; border-radius: 4px; font-weight: 700; margin-left: 6px;">v7 Intencja + Gotowe Demo</span>
+                    <span style="font-size: 11px; background: rgba(166, 227, 161, 0.2); color: var(--accent-green); padding: 2px 8px; border-radius: 4px; font-weight: 700; margin-left: 6px;">v8 Luźne 1-Segment GSM-7</span>
                 </div>
                 <div style="display: flex; gap: 6px; flex-wrap: wrap;">
                     <button class="btn btn-skip btn-sm" onclick="testCurrentDaySpintax()">🎲 Testuj wg obecnej godziny</button>
-                    <button class="btn btn-secondary btn-sm" onclick="testCurrentDaySpintax(10)" title="Zobacz jak tekst wygląda rano o 10:00 (Dzień dobry + kontekst poranny)">☀️ Test Rano (10:00)</button>
-                    <button class="btn btn-secondary btn-sm" onclick="testCurrentDaySpintax(15)" title="Zobacz jak tekst wygląda po południu o 15:00 (Dzień dobry + kontekst popołudniowy)">🌤️ Test Popołudnie (15:00)</button>
-                    <button class="btn btn-secondary btn-sm" onclick="testCurrentDaySpintax(20)" title="Zobacz jak tekst wygląda wieczorem o 20:00 (Dobry wieczór + kontekst wieczorny)">🌙 Test Wieczór (20:00)</button>
-                    <button class="btn btn-secondary btn-sm" onclick="restoreDayTemplates()" title="Przywraca domyślne szablony v7 dla wybranego dnia">🔄 Przywróć dzień</button>
-                    <button class="btn btn-secondary btn-sm" onclick="restoreAllTemplates()" title="Przywraca fabryczne szablony v7 dla wszystkich 7 dni">⚡ Przywróć wszystkie 7 dni (v7)</button>
+                    <button class="btn btn-secondary btn-sm" onclick="testCurrentDaySpintax(10)" title="Zobacz jak tekst wygląda rano o 10:00 (Dzień dobry)">☀️ Test Rano (10:00)</button>
+                    <button class="btn btn-secondary btn-sm" onclick="testCurrentDaySpintax(15)" title="Zobacz jak tekst wygląda po południu o 15:00 (Dzień dobry)">🌤️ Test Popołudnie (15:00)</button>
+                    <button class="btn btn-secondary btn-sm" onclick="testCurrentDaySpintax(20)" title="Zobacz jak tekst wygląda wieczorem o 20:00 (Dobry wieczór)">🌙 Test Wieczór (20:00)</button>
+                    <button class="btn btn-secondary btn-sm" onclick="restoreDayTemplates()" title="Przywraca domyślne szablony v8 dla wybranego dnia">🔄 Przywróć dzień</button>
+                    <button class="btn btn-secondary btn-sm" onclick="restoreAllTemplates()" title="Przywraca fabryczne szablony v8 dla wszystkich 7 dni">⚡ Przywróć wszystkie 7 dni (v8)</button>
                 </div>
             </div>
 
@@ -812,6 +865,47 @@
                     <span id="spintaxPreviewChars">0 znaków</span>
                 </div>
                 <div id="spintaxPreviewText" style="font-family: 'Consolas', monospace; color: var(--text-color);"></div>
+            </div>
+        </div>
+
+        <!-- 6B. WHATSAPP NA TELEFONACH (EVOLUTION API + CHATWOOT) -->
+        <div class="section-card" style="border-color: rgba(166, 227, 161, 0.45);">
+            <div class="section-header">
+                <div class="section-title">
+                    <span>💬 WhatsApp na telefonach (Evolution API + Chatwoot)</span>
+                    <span id="waStatusBadge" class="status-badge status-paused">PAUZA</span>
+                </div>
+                <div style="display: flex; gap: 6px; flex-wrap: wrap;">
+                    <button type="button" class="btn btn-secondary btn-sm" onclick="refreshWhatsappStatus()">🔄 Odśwież sesje WA</button>
+                    <button type="button" class="btn btn-start btn-sm" onclick="toggleWhatsappRun(true)">▶ Włącz WhatsApp</button>
+                    <button type="button" class="btn btn-pause btn-sm" onclick="toggleWhatsappRun(false)">⏸ Pauza WhatsApp</button>
+                </div>
+            </div>
+
+            <div id="waPhaseDetail" style="font-size: 12.5px; color: var(--text-muted);">Ładowanie statusu WhatsApp...</div>
+            <div id="waInstancesGrid" class="devices-grid"></div>
+
+            <div class="settings-grid">
+                <div class="settings-box">
+                    <div class="settings-row">
+                        <span>Limit dzienny / telefon:</span>
+                        <input type="number" id="waDailyLimit" min="0" step="5" value="20" style="width: 65px; text-align: center;">
+                        <span>Odstęp (s):</span>
+                        <input type="number" id="waIntervalMin" min="15" step="15" value="120" style="width: 65px; text-align: center;">
+                        <span>–</span>
+                        <input type="number" id="waIntervalMax" min="15" step="15" value="300" style="width: 65px; text-align: center;">
+                        <button type="button" class="btn btn-secondary btn-sm" onclick="saveWhatsappConfig()">💾 Zapisz WA</button>
+                    </div>
+                    <div style="font-size: 12px; color: var(--text-muted);">Kolejka WhatsApp (<span id="waQueueCount">0</span> wierszy – przed wysyłką system sam sprawdza, czy numer ma WhatsAppa):</div>
+                    <textarea id="waQueueBox" style="height: 85px; white-space: pre;" placeholder="Wklej leady CSV lub użyj przycisku dodania..."></textarea>
+                    <div style="display: flex; gap: 6px;">
+                        <button type="button" class="btn btn-secondary btn-sm" onclick="saveWhatsappConfig()">💾 Zapisz kolejkę WA</button>
+                    </div>
+                </div>
+                <div class="settings-box">
+                    <div style="font-weight: 700; font-size: 12.5px; color: var(--accent-green);">📝 Log WhatsApp (Evolution API)</div>
+                    <div id="waLogArea" class="log-container" style="height: 145px;"></div>
+                </div>
             </div>
         </div>
 
@@ -896,6 +990,26 @@
         </div>
     </div>
 
+    <!-- MODAL KODU QR WHATSAPP -->
+    <div id="waQrModal" class="modal-backdrop">
+        <div class="modal-card" style="max-width: 400px; border-color: var(--accent-green); text-align: center;">
+            <div style="display: flex; justify-content: space-between; align-items: center;">
+                <div style="font-size: 15px; font-weight: 700; color: var(--accent-green);" id="waQrTitle">📱 Zeskanuj QR WhatsApp</div>
+                <button type="button" class="btn btn-secondary btn-sm" onclick="closeWaQrModal()">✖</button>
+            </div>
+            <div id="waQrBody" style="background: #ffffff; border-radius: 8px; padding: 12px; min-height: 220px; display: flex; align-items: center; justify-content: center; color: #11111b; font-size: 12.5px;">
+                Ładowanie kodu QR...
+            </div>
+            <div id="waQrHint" style="font-size: 12px; color: var(--text-muted);">
+                Otwórz WhatsApp na telefonie → Połączone urządzenia → Połącz urządzenie i zeskanuj kod.
+            </div>
+            <div style="display: flex; justify-content: center; gap: 8px;">
+                <button type="button" class="btn btn-secondary btn-sm" onclick="refreshCurrentWaQr()">🔄 Odśwież QR</button>
+                <button type="button" class="btn btn-start btn-sm" onclick="closeWaQrModal(); refreshWhatsappStatus();">✅ Zeskanowałem</button>
+            </div>
+        </div>
+    </div>
+
     <script>
         const DAY_NAMES = {
             "0": "Poniedziałek",
@@ -929,10 +1043,16 @@
         const weekendEnd = document.getElementById('weekendEnd');
         const skipDuplicates = document.getElementById('skipDuplicates');
         const obfuscationEnabled = document.getElementById('obfuscationEnabled');
+        const gsm7StrictEnabled = document.getElementById('gsm7StrictEnabled');
         const smartGreetingEnabled = document.getElementById('smartGreetingEnabled');
         const simAutoPauseEnabled = document.getElementById('simAutoPauseEnabled');
         const simFailThreshold = document.getElementById('simFailThreshold');
         const autoRequeueFailed = document.getElementById('autoRequeueFailed');
+        const canaryEnabled = document.getElementById('canaryEnabled');
+        const canaryIntervalSms = document.getElementById('canaryIntervalSms');
+        const canaryTimeoutSec = document.getElementById('canaryTimeoutSec');
+        const canaryAutoPauseShadowban = document.getElementById('canaryAutoPauseShadowban');
+        const canaryReceiverFallback = document.getElementById('canaryReceiverFallback');
         const logArea = document.getElementById('logArea');
 
         function updateIntervalHumanHint() {
@@ -1047,7 +1167,7 @@
             `;
         }
 
-        function renderDevices(devices, sentPerSim, dailyLimit, simHealth = {}, deviceHealth = {}) {
+        function renderDevices(devices, sentPerSim, dailyLimit, simHealth = {}, deviceHealth = {}, simPhoneNumbers = {}, simSmsgateHints = {}) {
             renderSimHealthBanner(devices, simHealth, deviceHealth);
             const grid = document.getElementById('devicesGrid');
             grid.innerHTML = '';
@@ -1075,6 +1195,11 @@
                     const consecFail = parseInt(sh.consecutive_failures || 0, 10) || 0;
                     const failToday = parseInt(sh.failed_today || 0, 10) || 0;
                     const isAutoOff = !!sh.auto_disabled;
+                    const canarySt = sh.canary_status || '';
+                    const hint = simSmsgateHints[key] || {};
+                    const knownPhone = simPhoneNumbers[key] || '';
+                    const phoneDisplay = knownPhone || hint.masked_phone || 'brak nr';
+                    const carrierDisplay = hint.carrier ? `${escapeHtml(hint.carrier)} • ` : '';
 
                     let pillCls = isOn ? 'active' : '';
                     let dotCls = isOn ? 'dot-on' : 'dot-off';
@@ -1082,14 +1207,25 @@
                     if (isAutoOff) {
                         pillCls = 'broken';
                         dotCls = 'dot-broken';
-                        dotTxt = 'AUTO-PAUZA';
+                        dotTxt = canarySt === 'SHADOW_BANNED' ? 'SHADOW-BAN' : 'AUTO-PAUZA';
                     } else if (consecFail >= 2 && isOn) {
                         pillCls = 'active warn';
                         dotCls = 'dot-warn';
                         dotTxt = `⚠️ ${consecFail}x FAIL`;
                     }
 
-                    const errLine = (failToday > 0 || isAutoOff || (sh.last_error && consecFail > 0))
+                    let canaryBadge = '';
+                    if (canarySt === 'VERIFIED_OK') {
+                        canaryBadge = `<span style="font-size: 10.5px; color: var(--accent-green); font-weight: 700;">✅ Kanarek OK (${sh.canary_last_latency || '?'}s)</span>`;
+                    } else if (canarySt === 'WAITING') {
+                        canaryBadge = `<span style="font-size: 10.5px; color: var(--accent-yellow); font-weight: 700;">⏳ Kanarek leci...</span>`;
+                    } else if (canarySt === 'SHADOW_BANNED') {
+                        canaryBadge = `<span style="font-size: 10.5px; color: var(--accent-red); font-weight: 700;">🚨 SHADOW-BAN</span>`;
+                    } else if (canarySt === 'HARD_FAIL') {
+                        canaryBadge = `<span style="font-size: 10.5px; color: var(--accent-red); font-weight: 700;">❌ Twardy blok</span>`;
+                    }
+
+                    const errLine = (failToday > 0 || isAutoOff || (sh.last_error && consecFail > 0) || sh.canary_last_error)
                         ? `<div class="sim-err-note">${failToday > 0 ? `❌ ${failToday} fail dziś` : ''}${sh.last_error ? ` • ${escapeHtml(sh.last_error)}` : ''}</div>`
                         : '';
 
@@ -1101,9 +1237,17 @@
                                     <span class="sim-status-dot ${dotCls}">${dotTxt}</span>
                                 </button>
                             </div>
+                            <div style="font-size: 10.5px; color: var(--text-muted); display: flex; justify-content: space-between; align-items: center; gap: 4px;">
+                                <span>${carrierDisplay}${escapeHtml(phoneDisplay)}</span>
+                                <button type="button" class="btn btn-secondary btn-sm" style="padding: 0 5px; font-size: 10px;" onclick="editSimPhone(${dev.id}, ${sim.slot}, '${escapeHtml(knownPhone)}')" title="Wpisz lub popraw numer telefonu tej karty SIM">📞</button>
+                            </div>
+                            ${canaryBadge}
                             <div class="sim-pill-bottom">
                                 <span>📊 ${limitStr}</span>
-                                <button type="button" class="btn btn-secondary btn-sm" style="padding: 1px 6px; font-size: 10.5px;" onclick="promptTestSim(${dev.id}, ${sim.slot})">🧪 Test</button>
+                                <div style="display: flex; gap: 3px;">
+                                    <button type="button" class="btn btn-secondary btn-sm" style="padding: 1px 5px; font-size: 10.5px;" onclick="runCanaryForSim(${dev.id}, ${sim.slot})" title="Wyślij test między telefonami [CHK] z tej karty">🐤</button>
+                                    <button type="button" class="btn btn-secondary btn-sm" style="padding: 1px 6px; font-size: 10.5px;" onclick="promptTestSim(${dev.id}, ${sim.slot})">🧪 Test</button>
+                                </div>
                             </div>
                             ${errLine}
                         </div>
@@ -1315,12 +1459,17 @@
             const timeTag = data.simulated_time ? ` (Godz. ${data.simulated_time} • ${data.is_evening ? '🌙 WIECZÓR' : '☀️ DZIEŃ'})` : '';
             document.getElementById('spintaxPreviewTitle').innerText =
                 `🎲 Wylosowany SMS na ${DAY_NAMES[selectedDayTab]}${timeTag} (wariant z ${data.variants_count}):`;
-            document.getElementById('spintaxPreviewChars').innerText = `${data.char_count} znaków`;
+            const charsEl = document.getElementById('spintaxPreviewChars');
+            const segs = data.segments || 1;
+            const enc = data.encoding || 'GSM-7';
+            const maxS = data.max_single || 160;
+            charsEl.innerText = `${segs} seg. • ${enc} • ${data.char_count}/${maxS} zn.` + (segs > 1 ? ' ⚠️ ZA DŁUGI!' : ' ✅');
+            charsEl.style.color = segs > 1 ? 'var(--accent-red)' : 'var(--accent-green)';
             document.getElementById('spintaxPreviewText').innerText = data.final;
         }
 
         async function restoreDayTemplates() {
-            if (!confirm(`Przywrócić domyślne szablony v7 na ${DAY_NAMES[selectedDayTab]}?`)) return;
+            if (!confirm(`Przywrócić domyślne szablony v8 na ${DAY_NAMES[selectedDayTab]}?`)) return;
             const res = await fetch('/api/restore_default_templates', {
                 method: 'POST',
                 headers: { 'Content-Type': 'application/json' },
@@ -1335,7 +1484,7 @@
         }
 
         async function restoreAllTemplates() {
-            if (!confirm("Przywrócić fabryczne szablony v7 (Intencja + Gotowe Demo) dla WSZYSTKICH 7 dni tygodnia?")) return;
+            if (!confirm("Przywrócić fabryczne szablony v8 (Luźne 1-Segment GSM-7) dla WSZYSTKICH 7 dni tygodnia?")) return;
             const res = await fetch('/api/restore_default_templates', {
                 method: 'POST',
                 headers: { 'Content-Type': 'application/json' },
@@ -1346,7 +1495,7 @@
                 dailyTemplatesCache = data.daily_templates;
                 dayTemplateEditor.value = dailyTemplatesCache[selectedDayTab] || '';
                 updateDayTemplateInfo();
-                alert("Pomyślnie przywrócono szablony v7 dla wszystkich 7 dni!");
+                alert("Pomyślnie przywrócono szablony v8 dla wszystkich 7 dni!");
             }
         }
 
@@ -1373,10 +1522,16 @@
                     active_days: activeDaysCache,
                     skip_duplicates: skipDuplicates.checked,
                     obfuscation_enabled: obfuscationEnabled.checked,
+                    gsm7_strict_enabled: gsm7StrictEnabled.checked,
                     smart_greeting_enabled: smartGreetingEnabled.checked,
                     sim_auto_pause_enabled: simAutoPauseEnabled.checked,
                     sim_fail_threshold: simFailThreshold.value,
-                    auto_requeue_failed: autoRequeueFailed.checked
+                    auto_requeue_failed: autoRequeueFailed.checked,
+                    canary_enabled: canaryEnabled.checked,
+                    canary_interval_sms: canaryIntervalSms.value,
+                    canary_timeout_sec: canaryTimeoutSec.value,
+                    canary_auto_pause_shadowban: canaryAutoPauseShadowban.checked,
+                    canary_receiver_fallback: canaryReceiverFallback.value
                 };
 
                 await fetch('/api/save_config', {
@@ -1397,12 +1552,12 @@
             debounceTimer = setTimeout(saveConfig, 450);
         }
 
-        [csvQueueBox, dayTemplateEditor, intervalMin, intervalMax, dailyLimitPerSim, samePhoneCooldown, simFailThreshold].forEach(el => {
+        [csvQueueBox, dayTemplateEditor, intervalMin, intervalMax, dailyLimitPerSim, samePhoneCooldown, simFailThreshold, canaryIntervalSms, canaryTimeoutSec].forEach(el => {
             el.addEventListener('input', debouncedSave);
             el.addEventListener('change', saveConfig);
         });
 
-        [scheduleEnabled, workdaysStart, workdaysEnd, weekendStart, weekendEnd, skipDuplicates, obfuscationEnabled, smartGreetingEnabled, simAutoPauseEnabled, autoRequeueFailed].forEach(el => {
+        [scheduleEnabled, workdaysStart, workdaysEnd, weekendStart, weekendEnd, skipDuplicates, obfuscationEnabled, gsm7StrictEnabled, smartGreetingEnabled, simAutoPauseEnabled, autoRequeueFailed, canaryEnabled, canaryAutoPauseShadowban].forEach(el => {
             el.addEventListener('change', saveConfig);
         });
 
@@ -1515,6 +1670,7 @@
                     activeDaysCache = data.active_days || [0, 1, 2, 3, 4, 5, 6];
                     skipDuplicates.checked = !!data.skip_duplicates;
                     obfuscationEnabled.checked = !!data.obfuscation_enabled;
+                    if (data.gsm7_strict_enabled !== undefined) gsm7StrictEnabled.checked = !!data.gsm7_strict_enabled;
                     if (data.smart_greeting_enabled !== undefined) {
                         smartGreetingEnabled.checked = !!data.smart_greeting_enabled;
                     }
@@ -1527,6 +1683,23 @@
                     if (data.auto_requeue_failed !== undefined) {
                         autoRequeueFailed.checked = !!data.auto_requeue_failed;
                     }
+                    if (data.canary_enabled !== undefined) canaryEnabled.checked = !!data.canary_enabled;
+                    if (data.canary_interval_sms !== undefined) canaryIntervalSms.value = data.canary_interval_sms;
+                    if (data.canary_timeout_sec !== undefined) canaryTimeoutSec.value = data.canary_timeout_sec;
+                    if (data.canary_auto_pause_shadowban !== undefined) canaryAutoPauseShadowban.checked = !!data.canary_auto_pause_shadowban;
+                    canaryReceiverFallback.value = data.canary_receiver_fallback || '';
+
+                    const waQueueBox = document.getElementById('waQueueBox');
+                    if (waQueueBox) waQueueBox.value = data.wa_queue || '';
+                    if (document.getElementById('waDailyLimit') && data.wa_daily_limit_per_instance !== undefined) {
+                        document.getElementById('waDailyLimit').value = data.wa_daily_limit_per_instance;
+                    }
+                    if (document.getElementById('waIntervalMin') && data.wa_interval_min !== undefined) {
+                        document.getElementById('waIntervalMin').value = data.wa_interval_min;
+                    }
+                    if (document.getElementById('waIntervalMax') && data.wa_interval_max !== undefined) {
+                        document.getElementById('waIntervalMax').value = data.wa_interval_max;
+                    }
 
                     renderDayChips();
                     updateIntervalHumanHint();
@@ -1538,6 +1711,12 @@
                             csvQueueBox.value = data.csv_queue || '';
                         }
                     }
+                    const waQueueBox = document.getElementById('waQueueBox');
+                    if (waQueueBox && document.activeElement !== waQueueBox && !isSaving) {
+                        if (waQueueBox.value !== (data.wa_queue || '')) {
+                            waQueueBox.value = data.wa_queue || '';
+                        }
+                    }
                 }
 
                 // Renderowanie kart telefonów i SIM
@@ -1547,8 +1726,12 @@
                     data.sent_today_per_sim || {},
                     data.daily_limit_per_sim || 0,
                     data.sim_health || {},
-                    data.device_health || {}
+                    data.device_health || {},
+                    data.sim_phone_numbers || {},
+                    data.sim_smsgate_hints || {}
                 );
+                renderCanaryHistory(data.pending_canaries || [], data.canary_history || []);
+                renderWhatsappQuickState(data);
 
                 const seq = data.active_sequence_labels || [];
                 document.getElementById('rotationPreview').innerText = seq.length > 0
@@ -1682,8 +1865,232 @@
             }
         }
 
+        async function editSimPhone(deviceId, slot, currentPhone) {
+            const val = prompt(`Wpisz pełny numer telefonu karty Tel ${deviceId} – SIM ${slot} (np. 500111222):`, currentPhone || '');
+            if (val === null) return;
+            await fetch('/api/sim/phone-number', {
+                method: 'POST',
+                headers: { 'Content-Type': 'application/json' },
+                body: JSON.stringify({ device_id: deviceId, slot: slot, phone_number: val.trim() })
+            });
+            fetchState();
+        }
+
+        async function saveCanaryFallback() {
+            const val = (canaryReceiverFallback.value || '').trim();
+            await fetch('/api/sim/phone-number', {
+                method: 'POST',
+                headers: { 'Content-Type': 'application/json' },
+                body: JSON.stringify({ canary_receiver_fallback: val })
+            });
+            fetchState();
+        }
+
+        async function runCanaryForSim(deviceId, slot) {
+            const res = await fetch('/api/canary/run', {
+                method: 'POST',
+                headers: { 'Content-Type': 'application/json' },
+                body: JSON.stringify({ mode: 'single', device_id: deviceId, slot: slot })
+            });
+            const data = await res.json();
+            if (data.status === 'error') {
+                alert(data.message);
+            }
+            fetchState();
+        }
+
+        async function runCanaryAuditAll(includeDisabled, btnEl) {
+            const orig = btnEl ? btnEl.innerText : '';
+            if (btnEl) { btnEl.disabled = true; btnEl.innerText = '⏳ Wysyłam testy...'; }
+            try {
+                const res = await fetch('/api/canary/run', {
+                    method: 'POST',
+                    headers: { 'Content-Type': 'application/json' },
+                    body: JSON.stringify({ mode: 'audit_all', include_disabled: !!includeDisabled })
+                });
+                const data = await res.json();
+                alert(data.message || (data.errors && data.errors.join('\n')) || 'Uruchomiono audyt.');
+                fetchState();
+            } finally {
+                if (btnEl) { btnEl.disabled = false; btnEl.innerText = orig; }
+            }
+        }
+
+        function renderCanaryHistory(pending, history) {
+            const box = document.getElementById('canaryHistoryBox');
+            if (!box) return;
+            const rows = [];
+            (pending || []).forEach(p => {
+                rows.push(`<div style="padding: 4px 7px; border-radius: 4px; border: 1px solid var(--accent-yellow); background: rgba(249, 226, 175, 0.08);">
+                    ⏳ <b>${escapeHtml(p.sim_label)}</b> → ${escapeHtml(p.to_phone)} | API: <b>${escapeHtml(p.api_state || 'Pending')}</b> | czekam na fizyczny odbiór [CHK-${escapeHtml(p.canary_id)}]
+                </div>`);
+            });
+            (history || []).forEach(h => {
+                const st = h.status || '';
+                let icon = '✅';
+                let col = 'var(--accent-green)';
+                if (st === 'SHADOW_BANNED') { icon = '🚨'; col = 'var(--accent-red)'; }
+                else if (st === 'HARD_FAIL') { icon = '❌'; col = 'var(--accent-red)'; }
+                rows.push(`<div style="padding: 4px 7px; border-radius: 4px; border: 1px solid var(--border-color); background: var(--panel-bg); color: ${col};">
+                    ${icon} <b>${escapeHtml(h.sim_label)}</b> → ${escapeHtml(h.to_phone)} • <b>${escapeHtml(st)}</b> ${h.latency_sec ? `(${h.latency_sec}s)` : ''} • ${escapeHtml(h.checked_at_str || '')}${h.error ? ` • ${escapeHtml(h.error)}` : ''}
+                </div>`);
+            });
+            box.innerHTML = rows.length ? rows.join('') : '<div style="color: var(--text-muted);">Brak wykonanych testów kanarka w tej sesji.</div>';
+        }
+
+        let liveWaInstancesCache = [];
+        let activeQrInstance = '';
+
+        function renderWhatsappQuickState(data) {
+            const badge = document.getElementById('waStatusBadge');
+            if (badge) {
+                if (data.wa_status === 'RUNNING') {
+                    badge.className = 'status-badge status-running';
+                    badge.innerText = 'AKTYWNY';
+                } else {
+                    badge.className = 'status-badge status-paused';
+                    badge.innerText = 'PAUZA';
+                }
+            }
+            const pd = document.getElementById('waPhaseDetail');
+            if (pd) {
+                pd.innerText = data.wa_configured
+                    ? (data.wa_worker_phase_detail || 'Gotowy')
+                    : '⚠️ Skonfiguruj EVOLUTION_API_URL w zmiennych środowiskowych.';
+            }
+            const qc = document.getElementById('waQueueCount');
+            if (qc) qc.innerText = data.wa_queue_count ?? 0;
+
+            const waLog = document.getElementById('waLogArea');
+            if (waLog) waLog.innerText = (data.wa_logs || []).join('\n');
+
+            renderWhatsappInstances(
+                data.wa_instances || ['tel1', 'tel2', 'tel3', 'tel4'],
+                liveWaInstancesCache,
+                data.wa_sent_today_per_instance || {},
+                data.wa_daily_limit_per_instance || 20
+            );
+        }
+
+        function renderWhatsappInstances(configured, liveList, sentPerInst, limit) {
+            const grid = document.getElementById('waInstancesGrid');
+            if (!grid) return;
+            const liveByName = {};
+            (liveList || []).forEach(it => { liveByName[it.name] = it; });
+            grid.innerHTML = (configured || []).map(name => {
+                const live = liveByName[name] || {};
+                const connected = !!live.connected;
+                const connLabel = connected ? '🟢 POŁĄCZONY' : (live.connection_status === 'connecting' ? '🟡 ŁĄCZENIE' : '⚪ ROZŁĄCZONY');
+                const sent = sentPerInst[name] || 0;
+                const ownerTxt = live.owner_phone ? `+${escapeHtml(live.owner_phone)}` : 'niezeskanowany QR';
+                return `
+                    <div class="device-card">
+                        <div class="device-header">
+                            <div>
+                                <div class="device-name">💬 ${escapeHtml(name.toUpperCase())}</div>
+                                <span class="device-login">${ownerTxt}</span>
+                            </div>
+                            <span class="sim-status-dot ${connected ? 'dot-on' : 'dot-off'}">${connLabel}</span>
+                        </div>
+                        <div class="sim-pill-bottom">
+                            <span>📊 ${sent} / ${limit} dziś</span>
+                            <div style="display: flex; gap: 4px;">
+                                <button type="button" class="btn btn-start btn-sm" onclick="openWaQrModal('${escapeHtml(name)}')">📱 QR</button>
+                                <button type="button" class="btn btn-secondary btn-sm" onclick="testWhatsappInstance('${escapeHtml(name)}')">🧪 Test</button>
+                            </div>
+                        </div>
+                    </div>
+                `;
+            }).join('');
+        }
+
+        async function refreshWhatsappStatus() {
+            try {
+                const res = await fetch('/api/whatsapp/status');
+                const data = await res.json();
+                liveWaInstancesCache = data.live_instances || [];
+                renderWhatsappInstances(
+                    data.wa_instances || ['tel1', 'tel2', 'tel3', 'tel4'],
+                    liveWaInstancesCache,
+                    data.wa_sent_today_per_instance || {},
+                    data.wa_daily_limit_per_instance || 20
+                );
+            } catch (e) {
+                console.error('Błąd statusu WA:', e);
+            }
+        }
+
+        async function openWaQrModal(instName) {
+            activeQrInstance = instName;
+            document.getElementById('waQrTitle').innerText = `📱 Zeskanuj QR: ${instName.toUpperCase()}`;
+            document.getElementById('waQrBody').innerHTML = 'Ładowanie kodu QR z Evolution API...';
+            document.getElementById('waQrModal').classList.add('open');
+            await refreshCurrentWaQr();
+        }
+
+        async function refreshCurrentWaQr() {
+            if (!activeQrInstance) return;
+            const body = document.getElementById('waQrBody');
+            try {
+                const res = await fetch(`/api/whatsapp/qr/${encodeURIComponent(activeQrInstance)}`);
+                const data = await res.json();
+                if (data.status !== 'ok') {
+                    body.innerText = data.message || 'Błąd pobierania QR.';
+                    return;
+                }
+                if (data.base64) {
+                    body.innerHTML = `<img src="${data.base64}" alt="WhatsApp QR" style="max-width: 240px; width: 100%; border-radius: 6px;">`;
+                } else {
+                    body.innerText = data.raw?.instance?.state === 'open'
+                        ? '✅ Telefon już połączony!'
+                        : 'Brak obrazu QR – odśwież za 2 sekundy.';
+                }
+            } catch (e) {
+                body.innerText = 'Błąd połączenia: ' + e;
+            }
+        }
+
+        function closeWaQrModal() {
+            document.getElementById('waQrModal').classList.remove('open');
+        }
+
+        async function saveWhatsappConfig() {
+            await fetch('/api/whatsapp/config', {
+                method: 'POST',
+                headers: { 'Content-Type': 'application/json' },
+                body: JSON.stringify({
+                    wa_queue: document.getElementById('waQueueBox').value,
+                    wa_daily_limit_per_instance: document.getElementById('waDailyLimit').value,
+                    wa_interval_min: document.getElementById('waIntervalMin').value,
+                    wa_interval_max: document.getElementById('waIntervalMax').value
+                })
+            });
+            fetchState();
+        }
+
+        async function toggleWhatsappRun(run) {
+            await saveWhatsappConfig();
+            await fetch(`/api/whatsapp/${run ? 'start' : 'pause'}`, { method: 'POST' });
+            fetchState();
+        }
+
+        async function testWhatsappInstance(instName) {
+            const phone = prompt(`Podaj numer telefonu, na który wysłać test WhatsApp z ${instName.toUpperCase()}:`);
+            if (!phone) return;
+            const res = await fetch('/api/whatsapp/test', {
+                method: 'POST',
+                headers: { 'Content-Type': 'application/json' },
+                body: JSON.stringify({ instance: instName, phone: phone })
+            });
+            const data = await res.json();
+            alert(data.message);
+            fetchState();
+        }
+
         setInterval(fetchState, 1000);
+        setInterval(refreshWhatsappStatus, 10000);
         fetchState();
+        refreshWhatsappStatus();
     </script>
 </body>
 </html>

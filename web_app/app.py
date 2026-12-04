@@ -46,6 +46,12 @@ DELIVERY_TIMEOUT_SEC = 300.0
 DEVICE_HEALTH_INTERVAL_SEC = 180.0
 MAX_REQUEUE_PER_PHONE = 2
 
+CANARY_DEFAULT_INTERVAL_SMS = 20
+CANARY_DEFAULT_TIMEOUT_SEC = 75.0
+EVOLUTION_API_URL = os.environ.get("EVOLUTION_API_URL", "https://wa-evo-bro.51.68.130.22.sslip.io").rstrip("/")
+EVOLUTION_API_KEY = os.environ.get("EVOLUTION_API_KEY", "bro-wa-evo-2026-x9k4m2p7")
+CANARY_SECRET = os.environ.get("CANARY_SECRET", "bro-canary-2026")
+
 try:
     PL_TZ = ZoneInfo("Europe/Warsaw")
 except Exception:
@@ -119,114 +125,23 @@ DEFAULT_DEVICES = [
 # Składnia {PORA: rano (do 12:00) | popołudnie (12:00-17:00) | wieczór (od 17:00)}
 # gwarantuje brak oksymoronów (np. brak "wieczornej kawy" czy "poranka" wieczorem).
 # ──────────────────────────────────────────────
-TEMPLATES_VERSION = 7
+TEMPLATES_VERSION = 8
+
+_V8_SMS_VARIANTS = [
+    "{PORA: Dzien dobry | Dzien dobry | Dobry wieczor}, {tu Krzysztof | Krzysztof z tej strony}. Pytanie na szybko ws. {Name:Waszego obiektu} - macie swoj kalendarz rezerwacji online, czy tylko telefon?",
+    "{PORA: Dzien dobry | Dzien dobry | Dobry wieczor}, {tu Krzysztof | Krzysztof z tej strony}. Trafilem na {Name:Wasz obiekt} - mysleliscie o prostym kalendarzu rezerwacji na telefon?",
+    "{PORA: Dzien dobry | Dzien dobry | Dobry wieczor}, {tu Krzysztof | Krzysztof z tej strony}. Zrobilem krotki podglad rezerwacji pod {Name:Wasz obiekt} - podeslac link na 1 min?",
+    "{PORA: Dzien dobry | Dzien dobry | Dobry wieczor}, {tu Krzysztof | Krzysztof z tej strony}. Krotkie pytanie: czy w {Name:Waszym obiekcie} goscie moga rezerwowac pobyt sami przez telefon?",
+    "{PORA: Dzien dobry | Dzien dobry | Dobry wieczor}, {tu Krzysztof | Krzysztof z tej strony}. Czy w {Name:Waszym obiekcie} macie rezerwacje w kalendarzu na telefonie? Mam gotowy podglad, podeslac?",
+    "{PORA: Dzien dobry | Dzien dobry | Dobry wieczor}, {tu Krzysztof | Krzysztof z tej strony}. Przygotowalem prosty podglad kalendarza rezerwacji pod {Name:Wasz obiekt} - zerkniecie w wolnej chwili?",
+]
 
 DEFAULT_DAILY_TEMPLATES = {
-    # 0 = PONIEDZIAŁEK
-    "0": """{PORA: Dzień dobry | Dzień dobry | Dobry wieczór}! {Tu Krzysztof | Krzysztof z tej strony | Z tej strony Krzysztof}. {Czy myśleliście u siebie o | Czy jest u Państwa temat} własnego kalendarza rezerwacji na telefon z płatnością BLIK, żeby {nie oddawać kilkunastu procent portalom | uniezależnić się od prowizji pośredników | nie tracić prowizji na Booking}? Mam gotowe demo takiego kalendarza dopasowane pod Wasz obiekt – podesłać {krótki podgląd na 2 minuty | link do rzucenia okiem | podgląd bez żadnych zobowiązań}?
----
-{PORA: Dzień dobry | Dzień dobry | Dobry wieczór}! {Tu Krzysztof | Krzysztof z tej strony}. Czy myśleliście o tym, żeby {goście sami sprawdzali grafik i płacili zadatki z telefonu | turyści mogli rezerwować wolne terminy online 24/7 | zautomatyzować rezerwacje i zadatki BLIKiem} zamiast ciągle {odbierać telefony o wolne pokoje | odpisywać na wiadomości czy wolne | wisieć na telefonie}? Mam gotowe demo takiego modułu rezerwacji przygotowane pod Wasz obiekt – podesłać {do rzucenia okiem | krótki podgląd | link do wglądu}?
----
-{PORA: Dzień dobry | Dzień dobry | Dobry wieczór}! {Krzysztof z tej strony | Tu Krzysztof}. Dopytam wprost: {planujecie u siebie wdrożyć bezpośrednie rezerwacje z telefonu | myślicie o uruchomieniu własnego kalendarza online | jest u Państwa w planach kalendarz z BLIKiem}, czy {zostajecie tylko przy telefonach i portalach | wolicie tradycyjny kontakt | na razie zostaje tak jak jest}? Złożyłem gotowe demo takiego systemu pod Waszą ofertę – podesłać {krótki podgląd | link do wglądu | do rzucenia okiem}?
----
-{PORA: Dzień dobry | Dzień dobry | Dobry wieczór}! {Tu Krzysztof | Z tej strony Krzysztof}. {Turyści coraz częściej chcą od razu kliknąć termin i zapłacić zadatek BLIKiem | Klienci wolą zarezerwować pobyt w 30 sekund z telefonu niż dzwonić | Większość gości woli szybką rezerwację online na smartfonie}. Czy myśleliście o takim rozwiązaniu bez pośredników? Przygotowałem gotowe demo kalendarza na telefon pod Wasz profil – podesłać {do wglądu | krótki link | podgląd na 2 minuty}?
----
-{PORA: Dzień dobry | Dzień dobry | Dobry wieczór}! {Krzysztof z tej strony | Tu Krzysztof}. Czy myśleliście o kalendarzu na smartfon, który {sam przyjmuje zadatki BLIKiem i pilnuje grafiku | zdejmuje z głowy ręczne podawanie numeru konta i sprawdzanie kajetu | pozwala gościom rezerwować 24/7 bez prowizji portali}? Mam gotowe demo pokazujące jak to działa pod Waszym obiektem – podesłać {krótki podgląd | link do sprawdzenia | do rzucenia okiem}?
----
-{PORA: Dzień dobry | Dzień dobry | Dobry wieczór}! {Tu Krzysztof | Krzysztof z tej strony}. Krótka sprawa: czy myśleliście o bezpośrednich rezerwacjach na telefonie z BLIKiem, bez oddawania prowizji portalom? Mam gotowe demo wizualne takiego kalendarza przygotowane pod Wasz obiekt – podesłać {podgląd na 2 minuty | krótki link | do rzucenia okiem}?
----
-{PORA: Dzień dobry | Dzień dobry | Dobry wieczór}! {Z tej strony Krzysztof | Tu Krzysztof}. Czy jest u Państwa temat wdrożenia własnego kalendarza rezerwacji z BLIKiem na telefon? Złożyłem gotowe demo takiego modułu pod Wasz profil – podesłać {krótki podgląd bez żadnych zobowiązań | link do wglądu | do rzucenia okiem na 2 minuty}?""",
-
-    # 1 = WTOREK
-    "1": """{PORA: Dzień dobry | Dzień dobry | Dobry wieczór}! {Tu Krzysztof | Krzysztof z tej strony}. Czy myśleliście o tym, żeby {goście sami sprawdzali grafik i płacili zadatki z telefonu | turyści mogli rezerwować wolne terminy online 24/7 | zautomatyzować rezerwacje i zadatki BLIKiem} zamiast ciągle {odbierać telefony o wolne pokoje | odpisywać na wiadomości czy wolne | wisieć na telefonie}? Mam gotowe demo takiego modułu rezerwacji przygotowane pod Wasz obiekt – podesłać {do rzucenia okiem | krótki podgląd | link do wglądu}?
----
-{PORA: Dzień dobry | Dzień dobry | Dobry wieczór}! {Krzysztof z tej strony | Tu Krzysztof}. Dopytam wprost: {planujecie u siebie wdrożyć bezpośrednie rezerwacje z telefonu | myślicie o uruchomieniu własnego kalendarza online | jest u Państwa w planach kalendarz z BLIKiem}, czy {zostajecie tylko przy telefonach i portalach | wolicie tradycyjny kontakt | na razie zostaje tak jak jest}? Złożyłem gotowe demo takiego systemu pod Waszą ofertę – podesłać {krótki podgląd | link do wglądu | do rzucenia okiem}?
----
-{PORA: Dzień dobry | Dzień dobry | Dobry wieczór}! {Tu Krzysztof | Z tej strony Krzysztof}. {Turyści coraz częściej chcą od razu kliknąć termin i zapłacić zadatek BLIKiem | Klienci wolą zarezerwować pobyt w 30 sekund z telefonu niż dzwonić | Większość gości woli szybką rezerwację online na smartfonie}. Czy myśleliście o takim rozwiązaniu bez pośredników? Przygotowałem gotowe demo kalendarza na telefon pod Wasz profil – podesłać {do wglądu | krótki link | podgląd na 2 minuty}?
----
-{PORA: Dzień dobry | Dzień dobry | Dobry wieczór}! {Krzysztof z tej strony | Tu Krzysztof}. Czy myśleliście o kalendarzu na smartfon, który {sam przyjmuje zadatki BLIKiem i pilnuje grafiku | zdejmuje z głowy ręczne podawanie numeru konta i sprawdzanie kajetu | pozwala gościom rezerwować 24/7 bez prowizji portali}? Mam gotowe demo pokazujące jak to działa pod Waszym obiektem – podesłać {krótki podgląd | link do sprawdzenia | do rzucenia okiem}?
----
-{PORA: Dzień dobry | Dzień dobry | Dobry wieczór}! {Tu Krzysztof | Krzysztof z tej strony}. Krótka sprawa: czy myśleliście o bezpośrednich rezerwacjach na telefonie z BLIKiem, bez oddawania prowizji portalom? Mam gotowe demo wizualne takiego kalendarza przygotowane pod Wasz obiekt – podesłać {podgląd na 2 minuty | krótki link | do rzucenia okiem}?
----
-{PORA: Dzień dobry | Dzień dobry | Dobry wieczór}! {Z tej strony Krzysztof | Tu Krzysztof}. Czy jest u Państwa temat wdrożenia własnego kalendarza rezerwacji z BLIKiem na telefon? Złożyłem gotowe demo takiego modułu pod Wasz profil – podesłać {krótki podgląd bez żadnych zobowiązań | link do wglądu | do rzucenia okiem na 2 minuty}?
----
-{PORA: Dzień dobry | Dzień dobry | Dobry wieczór}! {Tu Krzysztof | Krzysztof z tej strony | Z tej strony Krzysztof}. {Czy myśleliście u siebie o | Czy jest u Państwa temat} własnego kalendarza rezerwacji na telefon z płatnością BLIK, żeby {nie oddawać kilkunastu procent portalom | uniezależnić się od prowizji pośredników | nie tracić prowizji na Booking}? Mam gotowe demo takiego kalendarza dopasowane pod Wasz obiekt – podesłać {krótki podgląd na 2 minuty | link do rzucenia okiem | podgląd bez żadnych zobowiązań}?""",
-
-    # 2 = ŚRODA
-    "2": """{PORA: Dzień dobry | Dzień dobry | Dobry wieczór}! {Krzysztof z tej strony | Tu Krzysztof}. Dopytam wprost: {planujecie u siebie wdrożyć bezpośrednie rezerwacje z telefonu | myślicie o uruchomieniu własnego kalendarza online | jest u Państwa w planach kalendarz z BLIKiem}, czy {zostajecie tylko przy telefonach i portalach | wolicie tradycyjny kontakt | na razie zostaje tak jak jest}? Złożyłem gotowe demo takiego systemu pod Waszą ofertę – podesłać {krótki podgląd | link do wglądu | do rzucenia okiem}?
----
-{PORA: Dzień dobry | Dzień dobry | Dobry wieczór}! {Tu Krzysztof | Z tej strony Krzysztof}. {Turyści coraz częściej chcą od razu kliknąć termin i zapłacić zadatek BLIKiem | Klienci wolą zarezerwować pobyt w 30 sekund z telefonu niż dzwonić | Większość gości woli szybką rezerwację online na smartfonie}. Czy myśleliście o takim rozwiązaniu bez pośredników? Przygotowałem gotowe demo kalendarza na telefon pod Wasz profil – podesłać {do wglądu | krótki link | podgląd na 2 minuty}?
----
-{PORA: Dzień dobry | Dzień dobry | Dobry wieczór}! {Krzysztof z tej strony | Tu Krzysztof}. Czy myśleliście o kalendarzu na smartfon, który {sam przyjmuje zadatki BLIKiem i pilnuje grafiku | zdejmuje z głowy ręczne podawanie numeru konta i sprawdzanie kajetu | pozwala gościom rezerwować 24/7 bez prowizji portali}? Mam gotowe demo pokazujące jak to działa pod Waszym obiektem – podesłać {krótki podgląd | link do sprawdzenia | do rzucenia okiem}?
----
-{PORA: Dzień dobry | Dzień dobry | Dobry wieczór}! {Tu Krzysztof | Krzysztof z tej strony}. Krótka sprawa: czy myśleliście o bezpośrednich rezerwacjach na telefonie z BLIKiem, bez oddawania prowizji portalom? Mam gotowe demo wizualne takiego kalendarza przygotowane pod Wasz obiekt – podesłać {podgląd na 2 minuty | krótki link | do rzucenia okiem}?
----
-{PORA: Dzień dobry | Dzień dobry | Dobry wieczór}! {Z tej strony Krzysztof | Tu Krzysztof}. Czy jest u Państwa temat wdrożenia własnego kalendarza rezerwacji z BLIKiem na telefon? Złożyłem gotowe demo takiego modułu pod Wasz profil – podesłać {krótki podgląd bez żadnych zobowiązań | link do wglądu | do rzucenia okiem na 2 minuty}?
----
-{PORA: Dzień dobry | Dzień dobry | Dobry wieczór}! {Tu Krzysztof | Krzysztof z tej strony | Z tej strony Krzysztof}. {Czy myśleliście u siebie o | Czy jest u Państwa temat} własnego kalendarza rezerwacji na telefon z płatnością BLIK, żeby {nie oddawać kilkunastu procent portalom | uniezależnić się od prowizji pośredników | nie tracić prowizji na Booking}? Mam gotowe demo takiego kalendarza dopasowane pod Wasz obiekt – podesłać {krótki podgląd na 2 minuty | link do rzucenia okiem | podgląd bez żadnych zobowiązań}?
----
-{PORA: Dzień dobry | Dzień dobry | Dobry wieczór}! {Tu Krzysztof | Krzysztof z tej strony}. Czy myśleliście o tym, żeby {goście sami sprawdzali grafik i płacili zadatki z telefonu | turyści mogli rezerwować wolne terminy online 24/7 | zautomatyzować rezerwacje i zadatki BLIKiem} zamiast ciągle {odbierać telefony o wolne pokoje | odpisywać na wiadomości czy wolne | wisieć na telefonie}? Mam gotowe demo takiego modułu rezerwacji przygotowane pod Wasz obiekt – podesłać {do rzucenia okiem | krótki podgląd | link do wglądu}?""",
-
-    # 3 = CZWARTEK
-    "3": """{PORA: Dzień dobry | Dzień dobry | Dobry wieczór}! {Tu Krzysztof | Z tej strony Krzysztof}. {Turyści coraz częściej chcą od razu kliknąć termin i zapłacić zadatek BLIKiem | Klienci wolą zarezerwować pobyt w 30 sekund z telefonu niż dzwonić | Większość gości woli szybką rezerwację online na smartfonie}. Czy myśleliście o takim rozwiązaniu bez pośredników? Przygotowałem gotowe demo kalendarza na telefon pod Wasz profil – podesłać {do wglądu | krótki link | podgląd na 2 minuty}?
----
-{PORA: Dzień dobry | Dzień dobry | Dobry wieczór}! {Krzysztof z tej strony | Tu Krzysztof}. Czy myśleliście o kalendarzu na smartfon, który {sam przyjmuje zadatki BLIKiem i pilnuje grafiku | zdejmuje z głowy ręczne podawanie numeru konta i sprawdzanie kajetu | pozwala gościom rezerwować 24/7 bez prowizji portali}? Mam gotowe demo pokazujące jak to działa pod Waszym obiektem – podesłać {krótki podgląd | link do sprawdzenia | do rzucenia okiem}?
----
-{PORA: Dzień dobry | Dzień dobry | Dobry wieczór}! {Tu Krzysztof | Krzysztof z tej strony}. Krótka sprawa: czy myśleliście o bezpośrednich rezerwacjach na telefonie z BLIKiem, bez oddawania prowizji portalom? Mam gotowe demo wizualne takiego kalendarza przygotowane pod Wasz obiekt – podesłać {podgląd na 2 minuty | krótki link | do rzucenia okiem}?
----
-{PORA: Dzień dobry | Dzień dobry | Dobry wieczór}! {Z tej strony Krzysztof | Tu Krzysztof}. Czy jest u Państwa temat wdrożenia własnego kalendarza rezerwacji z BLIKiem na telefon? Złożyłem gotowe demo takiego modułu pod Wasz profil – podesłać {krótki podgląd bez żadnych zobowiązań | link do wglądu | do rzucenia okiem na 2 minuty}?
----
-{PORA: Dzień dobry | Dzień dobry | Dobry wieczór}! {Tu Krzysztof | Krzysztof z tej strony | Z tej strony Krzysztof}. {Czy myśleliście u siebie o | Czy jest u Państwa temat} własnego kalendarza rezerwacji na telefon z płatnością BLIK, żeby {nie oddawać kilkunastu procent portalom | uniezależnić się od prowizji pośredników | nie tracić prowizji na Booking}? Mam gotowe demo takiego kalendarza dopasowane pod Wasz obiekt – podesłać {krótki podgląd na 2 minuty | link do rzucenia okiem | podgląd bez żadnych zobowiązań}?
----
-{PORA: Dzień dobry | Dzień dobry | Dobry wieczór}! {Tu Krzysztof | Krzysztof z tej strony}. Czy myśleliście o tym, żeby {goście sami sprawdzali grafik i płacili zadatki z telefonu | turyści mogli rezerwować wolne terminy online 24/7 | zautomatyzować rezerwacje i zadatki BLIKiem} zamiast ciągle {odbierać telefony o wolne pokoje | odpisywać na wiadomości czy wolne | wisieć na telefonie}? Mam gotowe demo takiego modułu rezerwacji przygotowane pod Wasz obiekt – podesłać {do rzucenia okiem | krótki podgląd | link do wglądu}?
----
-{PORA: Dzień dobry | Dzień dobry | Dobry wieczór}! {Krzysztof z tej strony | Tu Krzysztof}. Dopytam wprost: {planujecie u siebie wdrożyć bezpośrednie rezerwacje z telefonu | myślicie o uruchomieniu własnego kalendarza online | jest u Państwa w planach kalendarz z BLIKiem}, czy {zostajecie tylko przy telefonach i portalach | wolicie tradycyjny kontakt | na razie zostaje tak jak jest}? Złożyłem gotowe demo takiego systemu pod Waszą ofertę – podesłać {krótki podgląd | link do wglądu | do rzucenia okiem}?""",
-
-    # 4 = PIĄTEK
-    "4": """{PORA: Dzień dobry | Dzień dobry | Dobry wieczór}! {Krzysztof z tej strony | Tu Krzysztof}. Czy myśleliście o kalendarzu na smartfon, który {sam przyjmuje zadatki BLIKiem i pilnuje grafiku | zdejmuje z głowy ręczne podawanie numeru konta i sprawdzanie kajetu | pozwala gościom rezerwować 24/7 bez prowizji portali}? Mam gotowe demo pokazujące jak to działa pod Waszym obiektem – podesłać {krótki podgląd | link do sprawdzenia | do rzucenia okiem}?
----
-{PORA: Dzień dobry | Dzień dobry | Dobry wieczór}! {Tu Krzysztof | Krzysztof z tej strony}. Krótka sprawa: czy myśleliście o bezpośrednich rezerwacjach na telefonie z BLIKiem, bez oddawania prowizji portalom? Mam gotowe demo wizualne takiego kalendarza przygotowane pod Wasz obiekt – podesłać {podgląd na 2 minuty | krótki link | do rzucenia okiem}?
----
-{PORA: Dzień dobry | Dzień dobry | Dobry wieczór}! {Z tej strony Krzysztof | Tu Krzysztof}. Czy jest u Państwa temat wdrożenia własnego kalendarza rezerwacji z BLIKiem na telefon? Złożyłem gotowe demo takiego modułu pod Wasz profil – podesłać {krótki podgląd bez żadnych zobowiązań | link do wglądu | do rzucenia okiem na 2 minuty}?
----
-{PORA: Dzień dobry | Dzień dobry | Dobry wieczór}! {Tu Krzysztof | Krzysztof z tej strony | Z tej strony Krzysztof}. {Czy myśleliście u siebie o | Czy jest u Państwa temat} własnego kalendarza rezerwacji na telefon z płatnością BLIK, żeby {nie oddawać kilkunastu procent portalom | uniezależnić się od prowizji pośredników | nie tracić prowizji na Booking}? Mam gotowe demo takiego kalendarza dopasowane pod Wasz obiekt – podesłać {krótki podgląd na 2 minuty | link do rzucenia okiem | podgląd bez żadnych zobowiązań}?
----
-{PORA: Dzień dobry | Dzień dobry | Dobry wieczór}! {Tu Krzysztof | Krzysztof z tej strony}. Czy myśleliście o tym, żeby {goście sami sprawdzali grafik i płacili zadatki z telefonu | turyści mogli rezerwować wolne terminy online 24/7 | zautomatyzować rezerwacje i zadatki BLIKiem} zamiast ciągle {odbierać telefony o wolne pokoje | odpisywać na wiadomości czy wolne | wisieć na telefonie}? Mam gotowe demo takiego modułu rezerwacji przygotowane pod Wasz obiekt – podesłać {do rzucenia okiem | krótki podgląd | link do wglądu}?
----
-{PORA: Dzień dobry | Dzień dobry | Dobry wieczór}! {Krzysztof z tej strony | Tu Krzysztof}. Dopytam wprost: {planujecie u siebie wdrożyć bezpośrednie rezerwacje z telefonu | myślicie o uruchomieniu własnego kalendarza online | jest u Państwa w planach kalendarz z BLIKiem}, czy {zostajecie tylko przy telefonach i portalach | wolicie tradycyjny kontakt | na razie zostaje tak jak jest}? Złożyłem gotowe demo takiego systemu pod Waszą ofertę – podesłać {krótki podgląd | link do wglądu | do rzucenia okiem}?
----
-{PORA: Dzień dobry | Dzień dobry | Dobry wieczór}! {Tu Krzysztof | Z tej strony Krzysztof}. {Turyści coraz częściej chcą od razu kliknąć termin i zapłacić zadatek BLIKiem | Klienci wolą zarezerwować pobyt w 30 sekund z telefonu niż dzwonić | Większość gości woli szybką rezerwację online na smartfonie}. Czy myśleliście o takim rozwiązaniu bez pośredników? Przygotowałem gotowe demo kalendarza na telefon pod Wasz profil – podesłać {do wglądu | krótki link | podgląd na 2 minuty}?""",
-
-    # 5 = SOBOTA
-    "5": """{PORA: Dzień dobry | Dzień dobry | Dobry wieczór}! {Tu Krzysztof | Krzysztof z tej strony}. Krótka sprawa: czy myśleliście o bezpośrednich rezerwacjach na telefonie z BLIKiem, bez oddawania prowizji portalom? Mam gotowe demo wizualne takiego kalendarza przygotowane pod Wasz obiekt – podesłać {podgląd na 2 minuty | krótki link | do rzucenia okiem}?
----
-{PORA: Dzień dobry | Dzień dobry | Dobry wieczór}! {Z tej strony Krzysztof | Tu Krzysztof}. Czy jest u Państwa temat wdrożenia własnego kalendarza rezerwacji z BLIKiem na telefon? Złożyłem gotowe demo takiego modułu pod Wasz profil – podesłać {krótki podgląd bez żadnych zobowiązań | link do wglądu | do rzucenia okiem na 2 minuty}?
----
-{PORA: Dzień dobry | Dzień dobry | Dobry wieczór}! {Tu Krzysztof | Krzysztof z tej strony | Z tej strony Krzysztof}. {Czy myśleliście u siebie o | Czy jest u Państwa temat} własnego kalendarza rezerwacji na telefon z płatnością BLIK, żeby {nie oddawać kilkunastu procent portalom | uniezależnić się od prowizji pośredników | nie tracić prowizji na Booking}? Mam gotowe demo takiego kalendarza dopasowane pod Wasz obiekt – podesłać {krótki podgląd na 2 minuty | link do rzucenia okiem | podgląd bez żadnych zobowiązań}?
----
-{PORA: Dzień dobry | Dzień dobry | Dobry wieczór}! {Tu Krzysztof | Krzysztof z tej strony}. Czy myśleliście o tym, żeby {goście sami sprawdzali grafik i płacili zadatki z telefonu | turyści mogli rezerwować wolne terminy online 24/7 | zautomatyzować rezerwacje i zadatki BLIKiem} zamiast ciągle {odbierać telefony o wolne pokoje | odpisywać na wiadomości czy wolne | wisieć na telefonie}? Mam gotowe demo takiego modułu rezerwacji przygotowane pod Wasz obiekt – podesłać {do rzucenia okiem | krótki podgląd | link do wglądu}?
----
-{PORA: Dzień dobry | Dzień dobry | Dobry wieczór}! {Krzysztof z tej strony | Tu Krzysztof}. Dopytam wprost: {planujecie u siebie wdrożyć bezpośrednie rezerwacje z telefonu | myślicie o uruchomieniu własnego kalendarza online | jest u Państwa w planach kalendarz z BLIKiem}, czy {zostajecie tylko przy telefonach i portalach | wolicie tradycyjny kontakt | na razie zostaje tak jak jest}? Złożyłem gotowe demo takiego systemu pod Waszą ofertę – podesłać {krótki podgląd | link do wglądu | do rzucenia okiem}?
----
-{PORA: Dzień dobry | Dzień dobry | Dobry wieczór}! {Tu Krzysztof | Z tej strony Krzysztof}. {Turyści coraz częściej chcą od razu kliknąć termin i zapłacić zadatek BLIKiem | Klienci wolą zarezerwować pobyt w 30 sekund z telefonu niż dzwonić | Większość gości woli szybką rezerwację online na smartfonie}. Czy myśleliście o takim rozwiązaniu bez pośredników? Przygotowałem gotowe demo kalendarza na telefon pod Wasz profil – podesłać {do wglądu | krótki link | podgląd na 2 minuty}?
----
-{PORA: Dzień dobry | Dzień dobry | Dobry wieczór}! {Krzysztof z tej strony | Tu Krzysztof}. Czy myśleliście o kalendarzu na smartfon, który {sam przyjmuje zadatki BLIKiem i pilnuje grafiku | zdejmuje z głowy ręczne podawanie numeru konta i sprawdzanie kajetu | pozwala gościom rezerwować 24/7 bez prowizji portali}? Mam gotowe demo pokazujące jak to działa pod Waszym obiektem – podesłać {krótki podgląd | link do sprawdzenia | do rzucenia okiem}?""",
-
-    # 6 = NIEDZIELA
-    "6": """{PORA: Dzień dobry | Dzień dobry | Dobry wieczór}! {Z tej strony Krzysztof | Tu Krzysztof}. Czy jest u Państwa temat wdrożenia własnego kalendarza rezerwacji z BLIKiem na telefon? Złożyłem gotowe demo takiego modułu pod Wasz profil – podesłać {krótki podgląd bez żadnych zobowiązań | link do wglądu | do rzucenia okiem na 2 minuty}?
----
-{PORA: Dzień dobry | Dzień dobry | Dobry wieczór}! {Tu Krzysztof | Krzysztof z tej strony | Z tej strony Krzysztof}. {Czy myśleliście u siebie o | Czy jest u Państwa temat} własnego kalendarza rezerwacji na telefon z płatnością BLIK, żeby {nie oddawać kilkunastu procent portalom | uniezależnić się od prowizji pośredników | nie tracić prowizji na Booking}? Mam gotowe demo takiego kalendarza dopasowane pod Wasz obiekt – podesłać {krótki podgląd na 2 minuty | link do rzucenia okiem | podgląd bez żadnych zobowiązań}?
----
-{PORA: Dzień dobry | Dzień dobry | Dobry wieczór}! {Tu Krzysztof | Krzysztof z tej strony}. Czy myśleliście o tym, żeby {goście sami sprawdzali grafik i płacili zadatki z telefonu | turyści mogli rezerwować wolne terminy online 24/7 | zautomatyzować rezerwacje i zadatki BLIKiem} zamiast ciągle {odbierać telefony o wolne pokoje | odpisywać na wiadomości czy wolne | wisieć na telefonie}? Mam gotowe demo takiego modułu rezerwacji przygotowane pod Wasz obiekt – podesłać {do rzucenia okiem | krótki podgląd | link do wglądu}?
----
-{PORA: Dzień dobry | Dzień dobry | Dobry wieczór}! {Krzysztof z tej strony | Tu Krzysztof}. Dopytam wprost: {planujecie u siebie wdrożyć bezpośrednie rezerwacje z telefonu | myślicie o uruchomieniu własnego kalendarza online | jest u Państwa w planach kalendarz z BLIKiem}, czy {zostajecie tylko przy telefonach i portalach | wolicie tradycyjny kontakt | na razie zostaje tak jak jest}? Złożyłem gotowe demo takiego systemu pod Waszą ofertę – podesłać {krótki podgląd | link do wglądu | do rzucenia okiem}?
----
-{PORA: Dzień dobry | Dzień dobry | Dobry wieczór}! {Tu Krzysztof | Z tej strony Krzysztof}. {Turyści coraz częściej chcą od razu kliknąć termin i zapłacić zadatek BLIKiem | Klienci wolą zarezerwować pobyt w 30 sekund z telefonu niż dzwonić | Większość gości woli szybką rezerwację online na smartfonie}. Czy myśleliście o takim rozwiązaniu bez pośredników? Przygotowałem gotowe demo kalendarza na telefon pod Wasz profil – podesłać {do wglądu | krótki link | podgląd na 2 minuty}?
----
-{PORA: Dzień dobry | Dzień dobry | Dobry wieczór}! {Krzysztof z tej strony | Tu Krzysztof}. Czy myśleliście o kalendarzu na smartfon, który {sam przyjmuje zadatki BLIKiem i pilnuje grafiku | zdejmuje z głowy ręczne podawanie numeru konta i sprawdzanie kajetu | pozwala gościom rezerwować 24/7 bez prowizji portali}? Mam gotowe demo pokazujące jak to działa pod Waszym obiektem – podesłać {krótki podgląd | link do sprawdzenia | do rzucenia okiem}?
----
-{PORA: Dzień dobry | Dzień dobry | Dobry wieczór}! {Tu Krzysztof | Krzysztof z tej strony}. Krótka sprawa: czy myśleliście o bezpośrednich rezerwacjach na telefonie z BLIKiem, bez oddawania prowizji portalom? Mam gotowe demo wizualne takiego kalendarza przygotowane pod Wasz obiekt – podesłać {podgląd na 2 minuty | krótki link | do rzucenia okiem}?""",
-
+    str(day_idx): "\n---\n".join(
+        _V8_SMS_VARIANTS[(day_idx + offset) % len(_V8_SMS_VARIANTS)]
+        for offset in range(len(_V8_SMS_VARIANTS))
+    )
+    for day_idx in range(7)
 }
 
 
@@ -303,6 +218,12 @@ def now_pl() -> datetime:
 # ──────────────────────────────────────────────
 # STAN APLIKACJI I BAZA WYSŁANYCH NUMERÓW
 # ──────────────────────────────────────────────
+DEFAULT_WA_TEMPLATES = [
+    "{PORA: Dzień dobry | Dzień dobry | Dobry wieczór}, tu Krzysztof. Trafiłem na {Name:Wasz obiekt} — myśleliście o prostym kalendarzu rezerwacji na telefon dla gości bez pośredników?",
+    "{PORA: Dzień dobry | Dzień dobry | Dobry wieczór}, Krzysztof z tej strony. Przygotowałem krótki podgląd kalendarza rezerwacji pod {Name:Wasz obiekt} — mogę podesłać tutaj link na minutę?",
+    "{PORA: Dzień dobry | Dzień dobry | Dobry wieczór}, tu Krzysztof. Krótkie pytanie ws. {Name:Waszego obiektu}: przyjmujecie rezerwacje tylko telefonicznie, czy macie własny kalendarz online?",
+]
+
 state = {
     "status": "IDLE",               # IDLE, RUNNING, PAUSED
     "worker_phase": "IDLE",         # IDLE, SENDING, WAITING_INTERVAL, NIGHT_SLEEP, WAITING_FOR_LEADS, DAILY_LIMIT_REACHED, NO_ACTIVE_SIM
@@ -317,7 +238,7 @@ state = {
     "interval_min": 180.0,
     "interval_max": 420.0,
     "same_phone_cooldown": 45.0,
-    "daily_limit_per_sim": 50,      # 0 = brak limitu
+    "daily_limit_per_sim": 40,      # 0 = brak limitu (bezpieczne 40 1-segmentowych SMS/SIM)
     # Harmonogram dobowy i tygodniowy
     "schedule_enabled": True,
     "workdays_start": "09:00",
@@ -327,6 +248,7 @@ state = {
     "active_days": [0, 1, 2, 3, 4, 5, 6],
     # Opcje anty-spam i duplikaty
     "obfuscation_enabled": True,
+    "gsm7_strict_enabled": True,    # Wymusza czyste GSM-7 (brak polskich znakow / 160 znakow na segment)
     "skip_duplicates": True,
     "smart_greeting_enabled": True,  # Automatyczny dobór: Dzień dobry (w dzień) / Dobry wieczór (od 17:00)
     # Statystyki dzienne i całkowite
@@ -343,6 +265,33 @@ state = {
     "sim_health": {},               # np. {"1_1": {"consecutive_failures": 0, "failed_today": 0, ...}}
     "device_health": {},            # np. {"1": {"online": True, "recent_fail_pct": 0.0, ...}}
     "pending_deliveries": [],       # Wysłane do bramki, oczekujące na status Sent / Failed z telefonu
+    # Sprawdzarka między telefonami (Canary Shadow-Ban Detector)
+    "canary_enabled": True,
+    "canary_interval_sms": CANARY_DEFAULT_INTERVAL_SMS,
+    "canary_timeout_sec": CANARY_DEFAULT_TIMEOUT_SEC,
+    "canary_auto_pause_shadowban": True,
+    "canary_secret": CANARY_SECRET,
+    "canary_receiver_fallback": "",
+    "sim_phone_numbers": {},        # np. {"1_1": "+48500111222"}
+    "sim_smsgate_hints": {},        # np. {"1_1": {"masked_phone": "********5496", "carrier": "*******e.pl"}}
+    "pending_canaries": [],
+    "canary_history": [],
+    # Moduł WhatsApp (Evolution API + Chatwoot) - domyślnie PAUSED!
+    "wa_status": "PAUSED",
+    "wa_worker_phase": "PAUSED",
+    "wa_worker_phase_detail": "Wstrzymano (zeskanuj QR telefonów przed startem)",
+    "wa_next_send_at": 0.0,
+    "wa_instances": ["tel1", "tel2", "tel3", "tel4"],
+    "wa_instance_step": 0,
+    "wa_daily_limit_per_instance": 20,
+    "wa_interval_min": 120.0,
+    "wa_interval_max": 300.0,
+    "wa_sent_today_total": 0,
+    "wa_sent_today_per_instance": {},
+    "wa_sent_numbers": [],
+    "wa_queue": "",
+    "wa_templates": list(DEFAULT_WA_TEMPLATES),
+    "wa_logs": [],
     "last_sent_info": None,         # {"time": ..., "phone": ..., "name": ..., "sim": ...}
     "logs": [],
 }
@@ -412,6 +361,8 @@ def check_and_roll_daily_stats():
             state["failed_today"] = 0
             state["requeued_today"] = 0
             state["requeued_phones_today"] = {}
+            state["wa_sent_today_total"] = 0
+            state["wa_sent_today_per_instance"] = {}
             for entry in (state.get("sim_health") or {}).values():
                 if isinstance(entry, dict):
                     entry["sent_ok_today"] = 0
@@ -425,8 +376,12 @@ def save_state():
     with state_lock:
         try:
             s = state.copy()
-            s["logs"] = s["logs"][-120:]
+            s["logs"] = (s.get("logs") or [])[-120:]
+            s["wa_logs"] = (s.get("wa_logs") or [])[-80:]
             s["pending_deliveries"] = list(s.get("pending_deliveries") or [])[-200:]
+            s["pending_canaries"] = list(s.get("pending_canaries") or [])[-50:]
+            s["canary_history"] = list(s.get("canary_history") or [])[-50:]
+            s["wa_sent_numbers"] = list(s.get("wa_sent_numbers") or [])[-5000:]
             STATE_FILE.write_text(json.dumps(s, ensure_ascii=False, indent=2), encoding="utf-8")
         except Exception as e:
             print(f"Błąd zapisu stanu: {e}")
@@ -448,15 +403,15 @@ def load_state():
                 old_idx = int(s.get("current_index", 0))
                 s["csv_queue"] = "\n".join(old_lines[old_idx:])
 
-            if "interval_min" not in s and "delay_min" in s:
-                # Jeśli ktoś miał stare ustawienia, ale przechodzi na samograj, zachowajmy sensowne minimum lub domyślne 180-420
-                pass
-
             for k, v in s.items():
                 if k in state:
                     state[k] = v
 
-            # Upewnij się, że wszystkie 7 dni tygodnia mają szablony oraz aktualną wersję bez oksymoronów
+            # Zawsze pilnuj bezpiecznego domyślnego secretu kanarka jeśli w pliku był pusty
+            if not state.get("canary_secret"):
+                state["canary_secret"] = CANARY_SECRET
+
+            # Upewnij się, że wszystkie 7 dni tygodnia mają aktualne szablony v8 (1-segment GSM-7)
             raw_tpl_ver = s.get("templates_version")
             try:
                 saved_tpl_ver = int(raw_tpl_ver) if raw_tpl_ver is not None else 0
@@ -466,7 +421,9 @@ def load_state():
             if not isinstance(state.get("daily_templates"), dict) or saved_tpl_ver < TEMPLATES_VERSION:
                 state["daily_templates"] = DEFAULT_DAILY_TEMPLATES.copy()
                 state["templates_version"] = TEMPLATES_VERSION
-                _log("✨ Zaktualizowano szablony 7 dni do wersji v7 (Badanie intencji + gotowe demo kalendarza z BLIKiem pod obiekt).")
+                if int(state.get("daily_limit_per_sim", 40) or 0) > 50:
+                    state["daily_limit_per_sim"] = 40
+                _log("✨ Zaktualizowano szablony 7 dni do v8 (Luźne 1-segment GSM-7 ≤155 zn.) oraz limit SIM -> 40/dzień.")
                 save_state()
             else:
                 for day_idx in range(7):
@@ -1045,7 +1002,88 @@ def resolve_spintax(text: str, context: dict | None = None) -> str:
     return result
 
 
-def apply_obfuscation(text: str) -> str:
+_GSM7_BASIC_CHARS = set(
+    "@£$¥èéùìòÇ\nØø\rÅåΔ_ΦΓΛΩΠΨΣΘΞ ÆæßÉ !\"#¤%&'()*+,-./0123456789:;<=>?"
+    "¡ABCDEFGHIJKLMNOPQRSTUVWXYZÄÖÑÜ§¿abcdefghijklmnopqrstuvwxyzäöñüà"
+)
+_GSM7_EXT_CHARS = set("^{}\\[~]|€")
+_GSM7_TRANSLIT_MAP = str.maketrans({
+    "ą": "a", "ć": "c", "ę": "e", "ł": "l", "ń": "n", "ó": "o", "ś": "s", "ź": "z", "ż": "z",
+    "Ą": "A", "Ć": "C", "Ę": "E", "Ł": "L", "Ń": "N", "Ó": "O", "Ś": "S", "Ź": "Z", "Ż": "Z",
+    "á": "a", "à": "a", "â": "a", "ã": "a", "Á": "A", "À": "A", "Â": "A", "Ã": "A",
+    "é": "e", "ê": "e", "ë": "e", "É": "E", "Ê": "E", "Ë": "E",
+    "í": "i", "ì": "i", "î": "i", "ï": "i", "Í": "I", "Ì": "I", "Î": "I", "Ï": "I",
+    "ú": "u", "ù": "u", "û": "u", "Ú": "U", "Ù": "U", "Û": "U",
+    "ý": "y", "ÿ": "y", "Ý": "Y", "č": "c", "Č": "C", "ř": "r", "Ř": "R",
+    "š": "s", "Š": "S", "ž": "z", "Ž": "Z", "ň": "n", "Ň": "N", "ť": "t", "Ť": "T",
+    "ď": "d", "Ď": "D", "ě": "e", "Ě": "E", "ů": "u", "Ů": "U",
+    "–": "-", "—": "-", "−": "-", "„": "\"", "”": "\"", "“": "\"", "»": "\"", "«": "\"",
+    "’": "'", "‘": "'", "`": "'", "\u00a0": " ", "\u202f": " ",
+})
+
+
+def sanitize_gsm7(text: str) -> str:
+    """Konwertuje tekst na czysty alfabet GSM-7 (zero polskich znaków, brak myślników UCS-2)."""
+    if not text:
+        return ""
+    s = str(text).replace("…", "...").translate(_GSM7_TRANSLIT_MAP)
+    cleaned: list[str] = []
+    for ch in s:
+        if ch in ("\u200b", "\u200c", "\u200d", "\ufeff"):
+            continue
+        if ch in _GSM7_BASIC_CHARS or ch in _GSM7_EXT_CHARS:
+            cleaned.append(ch)
+        else:
+            cleaned.append(" ")
+    lines = [re.sub(r"[ \t]{2,}", " ", line).strip() for line in "".join(cleaned).splitlines()]
+    return "\n".join(lines)
+
+
+def count_sms_segments(text: str) -> dict:
+    """Liczy znaki, kodowanie (GSM-7 vs UCS-2) oraz liczbę segmentów SMS."""
+    s = str(text or "")
+    septets = 0
+    is_ucs2 = False
+    for ch in s:
+        if ch in _GSM7_BASIC_CHARS:
+            septets += 1
+        elif ch in _GSM7_EXT_CHARS:
+            septets += 2
+        else:
+            is_ucs2 = True
+            break
+    if is_ucs2:
+        chars = len(s)
+        segments = 1 if chars <= 70 else ((chars + 66) // 67)
+        return {"chars": chars, "septets": chars, "encoding": "UCS-2", "segments": segments, "max_single": 70}
+    segments = 1 if septets <= 160 else ((septets + 152) // 153)
+    return {"chars": len(s), "septets": septets, "encoding": "GSM-7", "segments": segments, "max_single": 160}
+
+
+def _clean_lead_name_for_sms(raw_name: str, max_len: int = 22) -> str:
+    """
+    Oczyszcza nazwę obiektu z CSV pod 1-segmentowy SMS.
+    Zwraca pusty string (co uruchamia fallback w szablonie), jeśli nazwa jest pusta,
+    zbyt długa (>22 zn.) lub wygląda jak spółka / reklama.
+    """
+    s = sanitize_gsm7(str(raw_name or "")).strip(" -|,.;:\"'")
+    if not s:
+        return ""
+    if re.search(r"(https?://|www\.|@|\+?\d{6,})", s, re.I):
+        return ""
+    s = re.sub(r"\b(sp\.?\s*z\s*o\.?\s*o\.?|s\.?\s*a\.?|sp\.?\s*k\.?|s\.?\s*c\.?)\b", "", s, flags=re.I).strip(" -|,.")
+    for sep in (" | ", " - ", " – "):
+        if sep in s and len(s) > max_len:
+            s = s.split(sep, 1)[0].strip()
+    s = re.sub(r"\s{2,}", " ", s).strip()
+    if len(s) < 3 or len(s) > max_len:
+        return ""
+    if s.lower() in {"sanatorium", "hotel", "osrodek", "dom wypoczynkowy", "obiekt", "brak nazwy"}:
+        return ""
+    return s
+
+
+def apply_obfuscation(text: str, *, strict_gsm7: bool | None = None) -> str:
     url_pattern = re.compile(r"https?://[^\s]+")
     urls = []
 
@@ -1054,21 +1092,29 @@ def apply_obfuscation(text: str) -> str:
         return f"__URL_{len(urls)-1}__"
 
     text_safe = url_pattern.sub(save_url, text)
+    use_strict = state.get("gsm7_strict_enabled", True) if strict_gsm7 is None else bool(strict_gsm7)
 
-    pl_chars = {
-        "ą": "a", "ć": "c", "ę": "e", "ł": "l", "ń": "n", "ó": "o", "ś": "s", "ż": "z", "ź": "z",
-        "Ą": "A", "Ć": "C", "Ę": "E", "Ł": "L", "Ń": "N", "Ó": "O", "Ś": "S", "Ż": "Z", "Ź": "Z",
-    }
-    chars = list(text_safe)
-    for i in range(len(chars)):
-        char = chars[i]
-        if char in pl_chars and random.random() < 0.60:
-            chars[i] = pl_chars[char]
-        elif char in [",", "."] and random.random() < 0.30:
-            chars[i] = ""
-        elif char == " " and random.random() < 0.05:
-            chars[i] = "  "
-    result = "".join(chars)
+    if use_strict:
+        chars = list(text_safe)
+        for i in range(len(chars)):
+            if chars[i] == "," and random.random() < 0.20:
+                chars[i] = ""
+        result = sanitize_gsm7("".join(chars))
+    else:
+        pl_chars = {
+            "ą": "a", "ć": "c", "ę": "e", "ł": "l", "ń": "n", "ó": "o", "ś": "s", "ż": "z", "ź": "z",
+            "Ą": "A", "Ć": "C", "Ę": "E", "Ł": "L", "Ń": "N", "Ó": "O", "Ś": "S", "Ż": "Z", "Ź": "Z",
+        }
+        chars = list(text_safe)
+        for i in range(len(chars)):
+            char = chars[i]
+            if char in pl_chars and random.random() < 0.60:
+                chars[i] = pl_chars[char]
+            elif char in [",", "."] and random.random() < 0.30:
+                chars[i] = ""
+            elif char == " " and random.random() < 0.05:
+                chars[i] = "  "
+        result = "".join(chars)
 
     for i, url in enumerate(urls):
         result = result.replace(f"__URL_{i}__", url)
@@ -1166,20 +1212,27 @@ def check_schedule_window() -> tuple[bool, str]:
 # ──────────────────────────────────────────────
 # WYSYŁKA SMS PRZEZ API SMS-GATE.APP + MONITORING DOSTARCZEŃ
 # ──────────────────────────────────────────────
-def send_sms_request(phone: str, text: str, sim_info: dict) -> tuple[bool, bool, str, str]:
+def send_sms_request(
+    phone: str,
+    text: str,
+    sim_info: dict,
+    *,
+    skip_blacklist: bool = False,
+) -> tuple[bool, bool, str, str]:
     norm_p = normalize_blacklist_phone(phone) or str(phone or "").strip()
-    with state_lock:
-        is_blocked = (norm_p in blacklist_set) or (str(phone or "").strip() in blacklist_set)
-    if is_blocked:
-        msg = f"ZABLOKOWANO (Blacklista): numer {norm_p} jest zakazany"
-        _log(f"🚫 {msg} – pominięto wysyłkę HTTP.")
-        return False, True, msg, ""
+    if not skip_blacklist:
+        with state_lock:
+            is_blocked = (norm_p in blacklist_set) or (str(phone or "").strip() in blacklist_set)
+        if is_blocked:
+            msg = f"ZABLOKOWANO (Blacklista): numer {norm_p} jest zakazany"
+            _log(f"🚫 {msg} – pominięto wysyłkę HTTP.")
+            return False, True, msg, ""
 
     payload = {
         "textMessage": {"text": text},
         "phoneNumbers": [phone],
         "simNumber": sim_info["slot"],
-        "withDeliveryReport": False,
+        "withDeliveryReport": True,
     }
     try:
         resp = requests.post(
@@ -1241,8 +1294,19 @@ def _ensure_sim_health_entry_locked(sim_key: str) -> dict:
             "auto_disabled": False,
             "auto_disabled_at": "",
             "auto_disabled_reason": "",
+            "canary_status": "",
+            "canary_last_checked_at": 0.0,
+            "canary_last_ok_at": "",
+            "canary_last_latency": 0.0,
+            "canary_last_error": "",
         }
         health_map[sim_key] = entry
+    else:
+        entry.setdefault("canary_status", "")
+        entry.setdefault("canary_last_checked_at", 0.0)
+        entry.setdefault("canary_last_ok_at", "")
+        entry.setdefault("canary_last_latency", 0.0)
+        entry.setdefault("canary_last_error", "")
     return entry
 
 
@@ -1448,6 +1512,20 @@ def process_pending_deliveries_once(now_ts: float | None = None, timeout: float 
     }
 
 
+def _normalize_carrier_hint(raw_carrier: str) -> str:
+    c = str(raw_carrier or "").strip()
+    low = c.lower()
+    if "ange" in low or "orange" in low:
+        return "Orange"
+    if "play" in low:
+        return "Play"
+    if "plus" in low or "polkomtel" in low:
+        return "Plus"
+    if "bile" in low or "t-mobile" in low:
+        return "T-Mobile"
+    return c.lstrip("*") or "Nieznany"
+
+
 def check_all_devices_health(timeout: float = 8.0) -> dict:
     with state_lock:
         devs = list(state.get("devices") or [])
@@ -1455,6 +1533,7 @@ def check_all_devices_health(timeout: float = 8.0) -> dict:
     today_str = now_pl().strftime("%Y-%m-%d")
     now_ts = time.time()
     result: dict[str, dict] = {}
+    hints_collected: dict[str, dict] = {}
 
     for dev in devs:
         did = str(dev.get("id"))
@@ -1491,6 +1570,16 @@ def check_all_devices_health(timeout: float = 8.0) -> dict:
                             last_seen_disp = dt_pl.strftime("%d.%m %H:%M")
                         except ValueError:
                             last_seen_disp = raw_ls[:16]
+                    for sc in d0.get("simCards") or []:
+                        if not isinstance(sc, dict):
+                            continue
+                        slot_num = int(sc.get("simNumber") or (int(sc.get("slotIndex", 0)) + 1))
+                        s_key = f"{did}_{slot_num}"
+                        hints_collected[s_key] = {
+                            "masked_phone": str(sc.get("phoneNumber") or ""),
+                            "carrier": _normalize_carrier_hint(sc.get("carrierName") or ""),
+                            "iccid_tail": str(sc.get("iccid") or "")[-4:],
+                        }
         except Exception as exc:
             last_error = str(exc)[:100]
 
@@ -1535,9 +1624,615 @@ def check_all_devices_health(timeout: float = 8.0) -> dict:
 
     with state_lock:
         state["device_health"] = result
+        if hints_collected:
+            existing_hints = state.setdefault("sim_smsgate_hints", {})
+            if isinstance(existing_hints, dict):
+                existing_hints.update(hints_collected)
         save_state()
 
     return result
+
+
+# ──────────────────────────────────────────────
+# SPRAWDZARKA MIĘDZY TELEFONAMI (CANARY SHADOW-BAN DETECTOR)
+# ──────────────────────────────────────────────
+def build_canary_text(token: str) -> str:
+    clean_tok = re.sub(r"[^A-Z0-9]", "", str(token or "").upper())[:8] or "TEST"
+    return sanitize_gsm7(
+        f"Dzien dobry, tu Krzysztof. Pytanie na szybko ws. kalendarza rezerwacji na telefon - moge podeslac krotki podglad? [CHK-{clean_tok}]"
+    )
+
+
+def _find_sim_info(device_id: int, slot: int) -> dict | None:
+    with state_lock:
+        for dev in state.get("devices") or []:
+            if int(dev.get("id", -1)) != int(device_id):
+                continue
+            for sim in dev.get("sims") or []:
+                if int(sim.get("slot", -1)) == int(slot):
+                    return {
+                        "device_id": int(dev["id"]),
+                        "device_name": dev.get("name", f"Tel {dev['id']}"),
+                        "username": dev["username"],
+                        "password": dev["password"],
+                        "slot": int(sim["slot"]),
+                        "label": sim.get("label", f"Tel {dev['id']} – SIM {sim['slot']}"),
+                        "key": f"{dev['id']}_{sim['slot']}",
+                    }
+    return None
+
+
+def _disable_sim_with_canary_reason_locked(device_id: int, slot: int, status_code: str, reason: str, now_val: float) -> str:
+    sim_key = f"{device_id}_{slot}"
+    entry = _ensure_sim_health_entry_locked(sim_key)
+    entry["canary_status"] = status_code
+    entry["canary_last_checked_at"] = now_val
+    entry["canary_last_error"] = reason
+    entry["last_checked_at"] = now_val
+    entry["last_error"] = reason
+
+    sim_label = f"Tel {device_id} – SIM {slot}"
+    if state.get("canary_auto_pause_shadowban", True):
+        for dev in state.get("devices") or []:
+            if int(dev.get("id", -1)) != int(device_id):
+                continue
+            for sim in dev.get("sims") or []:
+                if int(sim.get("slot", -1)) == int(slot):
+                    sim["enabled"] = False
+                    sim_label = sim.get("label", sim_label)
+                    break
+        entry["auto_disabled"] = True
+        entry["auto_disabled_at"] = now_pl().strftime("%H:%M:%S")
+        entry["auto_disabled_reason"] = reason
+    return sim_label
+
+
+def pick_canary_receiver(sender_device_id: int) -> dict | None:
+    with state_lock:
+        phone_map = dict(state.get("sim_phone_numbers") or {})
+        sim_health = dict(state.get("sim_health") or {})
+        devs = list(state.get("devices") or [])
+        fallback = normalize_blacklist_phone(str(state.get("canary_receiver_fallback") or ""))
+
+    sender_phones: set[str] = set()
+    candidates: list[tuple[int, dict]] = []
+    for dev in devs:
+        did = int(dev.get("id", 0))
+        for sim in dev.get("sims") or []:
+            slot = int(sim.get("slot", 1))
+            s_key = f"{did}_{slot}"
+            num = normalize_blacklist_phone(str(phone_map.get(s_key) or ""))
+            if not num:
+                continue
+            if did == int(sender_device_id):
+                sender_phones.add(num)
+                continue
+            sh = sim_health.get(s_key) or {}
+            score = 0
+            if sh.get("canary_status") == "VERIFIED_OK":
+                score += 4
+            if sim.get("enabled"):
+                score += 2
+            if sh.get("canary_status") in ("SHADOW_BANNED", "HARD_FAIL"):
+                score -= 5
+            candidates.append((score, {"phone": num, "sim_key": s_key, "device_id": did, "slot": slot}))
+
+    if candidates:
+        candidates.sort(key=lambda x: x[0], reverse=True)
+        return candidates[0][1]
+
+    if fallback and fallback not in sender_phones:
+        return {"phone": fallback, "sim_key": "fallback", "device_id": 0, "slot": 0}
+    return None
+
+
+def send_canary_for_sim(device_id: int, slot: int, target_phone: str = "") -> dict:
+    sim_info = _find_sim_info(device_id, slot)
+    if not sim_info:
+        return {"status": "error", "message": f"Nie znaleziono Tel {device_id} SIM {slot}."}
+
+    receiver = None
+    explicit = normalize_blacklist_phone(target_phone) if target_phone else ""
+    if explicit:
+        receiver = {"phone": explicit, "sim_key": "manual", "device_id": 0, "slot": 0}
+    else:
+        receiver = pick_canary_receiver(device_id)
+
+    if not receiver or not receiver.get("phone"):
+        return {
+            "status": "error",
+            "message": f"Brak numeru odbiornika na innym telefonie dla {sim_info['label']}. Wpisz min. 1 numer telefonu w sekcji Sprawdzarki.",
+        }
+
+    chars = "ABCDEFGHJKLMNPQRSTUVWXYZ23456789"
+    token = "".join(random.choice(chars) for _ in range(4))
+    text = build_canary_text(token)
+    ok, _, detail, msg_id = send_sms_request(receiver["phone"], text, sim_info, skip_blacklist=True)
+    now_val = time.time()
+
+    if not ok:
+        with state_lock:
+            sim_label = _disable_sim_with_canary_reason_locked(
+                device_id, slot, "HARD_FAIL", f"Kanarek HTTP error: {detail}", now_val
+            )
+            hist = state.setdefault("canary_history", [])
+            hist.append({
+                "canary_id": token,
+                "sim_key": sim_info["key"],
+                "sim_label": sim_label,
+                "to_phone": receiver["phone"],
+                "status": "HARD_FAIL",
+                "api_state": "HTTP_ERROR",
+                "error": detail,
+                "latency_sec": 0.0,
+                "checked_at_str": now_pl().strftime("%H:%M:%S"),
+            })
+            if len(hist) > 50:
+                state["canary_history"] = hist[-50:]
+            save_state()
+        _log(f"🚨 Kanarek {sim_label} -> {receiver['phone']} BŁĄD HTTP: {detail}")
+        return {"status": "error", "message": f"Błąd wysyłki kanarka z {sim_label}: {detail}"}
+
+    record = {
+        "canary_id": token,
+        "msg_id": msg_id or f"local-{token}",
+        "device_id": int(device_id),
+        "slot": int(slot),
+        "sim_key": sim_info["key"],
+        "sim_label": sim_info["label"],
+        "to_phone": receiver["phone"],
+        "to_sim_key": receiver.get("sim_key", ""),
+        "text": text,
+        "queued_at": now_val,
+        "api_state": "Pending",
+        "api_error": "",
+        "status": "WAITING",
+        "latency_sec": 0.0,
+        "checked_at": now_val,
+    }
+    with state_lock:
+        pend = state.setdefault("pending_canaries", [])
+        if isinstance(pend, list):
+            pend.append(record)
+            if len(pend) > 50:
+                state["pending_canaries"] = pend[-50:]
+        entry = _ensure_sim_health_entry_locked(sim_info["key"])
+        entry["canary_status"] = "WAITING"
+        entry["canary_last_checked_at"] = now_val
+        save_state()
+
+    _log(f"🐤 Wysłano kanarka [CHK-{token}] z {sim_info['label']} -> {receiver['phone']} (czekam na fizyczny odbiór...)")
+    return {"status": "ok", "canary": record}
+
+
+def handle_canary_inbound(
+    *,
+    from_phone: str = "",
+    to_device_id: int | str = 0,
+    to_sim: int | str = 1,
+    text: str = "",
+    secret: str = "",
+    msg_id: str = "",
+) -> dict:
+    raw_text = str(text or "")
+    m = re.search(r"\[CHK-([A-Z0-9]{3,12})\]", raw_text, re.IGNORECASE)
+    if not m:
+        return {"status": "ok", "is_canary": False, "matched": False}
+
+    expected_secret = str(state.get("canary_secret") or CANARY_SECRET or "").strip()
+    if expected_secret and secret and str(secret).strip() != expected_secret:
+        return {"status": "error", "is_canary": True, "matched": False, "message": "Invalid canary secret"}
+
+    token = m.group(1).upper()
+    clean_from = normalize_blacklist_phone(from_phone) or str(from_phone or "").strip()
+    now_val = time.time()
+    matched_item = None
+
+    with state_lock:
+        pend = list(state.get("pending_canaries") or [])
+        still_pending: list[dict] = []
+        for it in pend:
+            if str(it.get("canary_id") or "").upper() == token and matched_item is None:
+                matched_item = dict(it)
+            else:
+                still_pending.append(it)
+
+        if matched_item is not None:
+            state["pending_canaries"] = still_pending
+            latency = round(max(0.1, now_val - float(matched_item.get("queued_at") or now_val)), 1)
+            sim_key = str(matched_item.get("sim_key") or "")
+            sim_label = str(matched_item.get("sim_label") or sim_key)
+            matched_item["status"] = "VERIFIED_OK"
+            matched_item["latency_sec"] = latency
+            matched_item["checked_at"] = now_val
+            matched_item["checked_at_str"] = now_pl().strftime("%H:%M:%S")
+            matched_item["received_on"] = f"Tel {to_device_id} SIM {to_sim}"
+            matched_item["from_phone"] = clean_from
+
+            hist = state.setdefault("canary_history", [])
+            hist.append(matched_item)
+            if len(hist) > 50:
+                state["canary_history"] = hist[-50:]
+
+            if sim_key:
+                entry = _ensure_sim_health_entry_locked(sim_key)
+                entry["canary_status"] = "VERIFIED_OK"
+                entry["canary_last_checked_at"] = now_val
+                entry["canary_last_ok_at"] = matched_item["checked_at_str"]
+                entry["canary_last_latency"] = latency
+                entry["canary_last_error"] = ""
+                entry["auto_disabled"] = False
+                entry["auto_disabled_reason"] = ""
+                if clean_from:
+                    nums = state.setdefault("sim_phone_numbers", {})
+                    if isinstance(nums, dict):
+                        nums[sim_key] = clean_from
+            save_state()
+        else:
+            # Jeśli kanarek przyszedł po timeoutcie, zaktualizuj historię jeśli istnieje
+            hist = state.get("canary_history") or []
+            for h in hist:
+                if str(h.get("canary_id") or "").upper() == token:
+                    h["status"] = "VERIFIED_LATE"
+                    h["latency_sec"] = round(max(0.1, now_val - float(h.get("queued_at") or now_val)), 1)
+                    s_key = str(h.get("sim_key") or "")
+                    if s_key:
+                        entry = _ensure_sim_health_entry_locked(s_key)
+                        entry["canary_status"] = "VERIFIED_OK"
+                        entry["canary_last_ok_at"] = now_pl().strftime("%H:%M:%S")
+                        entry["canary_last_latency"] = h["latency_sec"]
+                        entry["canary_last_error"] = ""
+                        if clean_from:
+                            state.setdefault("sim_phone_numbers", {})[s_key] = clean_from
+                    save_state()
+                    matched_item = h
+                    break
+
+    if matched_item is not None:
+        _log(
+            f"✅ KANAREK OK [CHK-{token}]: {matched_item.get('sim_label')} ({clean_from or '?'}) "
+            f"fizycznie dotarł na Tel {to_device_id} SIM {to_sim} w {matched_item.get('latency_sec')}s!"
+        )
+        return {
+            "status": "ok",
+            "is_canary": True,
+            "matched": True,
+            "canary_id": token,
+            "discovered_phone": clean_from,
+        }
+
+    return {"status": "ok", "is_canary": True, "matched": False, "canary_id": token}
+
+
+def process_pending_canaries_once(now_ts: float | None = None, timeout: float = 8.0) -> dict:
+    now_val = float(now_ts if now_ts is not None else time.time())
+    with state_lock:
+        snapshot = list(state.get("pending_canaries") or [])
+        timeout_sec = max(15.0, float(state.get("canary_timeout_sec", CANARY_DEFAULT_TIMEOUT_SEC) or CANARY_DEFAULT_TIMEOUT_SEC))
+
+    if not snapshot:
+        return {"checked": 0, "failed": 0, "shadow_banned": 0, "remaining": 0}
+
+    checked = 0
+    failed = 0
+    shadow_banned = 0
+    resolved_tokens: set[str] = set()
+    new_history: list[dict] = []
+
+    for item in snapshot:
+        token = str(item.get("canary_id") or "")
+        msg_id = str(item.get("msg_id") or "")
+        age = now_val - float(item.get("queued_at") or now_val)
+
+        if msg_id and not msg_id.startswith("local-") and str(item.get("api_state") or "") not in ("Delivered", "Failed"):
+            auth = _find_device_auth(int(item.get("device_id") or 0))
+            if auth and auth[0]:
+                checked += 1
+                try:
+                    resp = requests.get(
+                        f"{API_URL}/{msg_id}",
+                        auth=HTTPBasicAuth(auth[0], auth[1]),
+                        timeout=timeout,
+                    )
+                    if resp.status_code == 200:
+                        mdata = resp.json()
+                        mstate = str(mdata.get("state") or item.get("api_state") or "")
+                        item["api_state"] = mstate
+                        if mstate == "Failed":
+                            err = _extract_smsgate_error(mdata) or "Failed"
+                            item["status"] = "HARD_FAIL"
+                            item["api_error"] = err
+                            item["checked_at"] = now_val
+                            item["checked_at_str"] = now_pl().strftime("%H:%M:%S")
+                            resolved_tokens.add(token)
+                            new_history.append(item)
+                            failed += 1
+                            with state_lock:
+                                sim_label = _disable_sim_with_canary_reason_locked(
+                                    int(item.get("device_id") or 0),
+                                    int(item.get("slot") or 1),
+                                    "HARD_FAIL",
+                                    f"Kanarek HARD_FAIL: {err}",
+                                    now_val,
+                                )
+                            _log(f"❌ KANAREK HARD FAIL [CHK-{token}] na {sim_label}: {err}")
+                            continue
+                except Exception:
+                    pass
+
+        if age >= timeout_sec:
+            api_st = str(item.get("api_state") or "Pending")
+            item["status"] = "SHADOW_BANNED"
+            item["checked_at"] = now_val
+            item["checked_at_str"] = now_pl().strftime("%H:%M:%S")
+            reason = f"SHADOW-BAN (API={api_st}, brak fizycznego odbioru przez {int(timeout_sec)}s)"
+            item["api_error"] = reason
+            resolved_tokens.add(token)
+            new_history.append(item)
+            shadow_banned += 1
+            with state_lock:
+                sim_label = _disable_sim_with_canary_reason_locked(
+                    int(item.get("device_id") or 0),
+                    int(item.get("slot") or 1),
+                    "SHADOW_BANNED",
+                    reason,
+                    now_val,
+                )
+            _log(f"🚨 ALARM SHADOW-BAN [CHK-{token}] na {sim_label}! {reason}")
+
+    with state_lock:
+        if resolved_tokens or checked > 0:
+            updated_pend: list[dict] = []
+            snap_by_tok = {str(it.get("canary_id") or ""): it for it in snapshot}
+            for cur in state.get("pending_canaries") or []:
+                tok = str(cur.get("canary_id") or "")
+                if tok in resolved_tokens:
+                    continue
+                if tok in snap_by_tok:
+                    cur["api_state"] = snap_by_tok[tok].get("api_state", cur.get("api_state"))
+                updated_pend.append(cur)
+            state["pending_canaries"] = updated_pend
+            if new_history:
+                hist = state.setdefault("canary_history", [])
+                hist.extend(new_history)
+                state["canary_history"] = hist[-50:]
+            save_state()
+        remaining = len(state.get("pending_canaries") or [])
+
+    return {"checked": checked, "failed": failed, "shadow_banned": shadow_banned, "remaining": remaining}
+
+
+# ──────────────────────────────────────────────
+# MODUŁ WHATSAPP (EVOLUTION API + CHATWOOT)
+# ──────────────────────────────────────────────
+def _wa_log(msg: str) -> None:
+    ts = now_pl().strftime("%H:%M:%S")
+    entry = f"[{ts}] {msg}"
+    with state_lock:
+        logs = state.setdefault("wa_logs", [])
+        logs.append(entry)
+        if len(logs) > 80:
+            state["wa_logs"] = logs[-80:]
+
+
+def _evo_headers() -> dict:
+    return {"apikey": EVOLUTION_API_KEY, "Content-Type": "application/json"}
+
+
+def _evo_normalize_phone(raw_phone: str) -> str:
+    norm = normalize_blacklist_phone(raw_phone)
+    digits = re.sub(r"\D", "", norm or raw_phone or "")
+    if len(digits) == 9:
+        digits = "48" + digits
+    return digits
+
+
+def evo_fetch_instances(timeout: float = 6.0) -> list[dict]:
+    if not EVOLUTION_API_URL:
+        return []
+    try:
+        r = requests.get(f"{EVOLUTION_API_URL}/instance/fetchInstances", headers=_evo_headers(), timeout=timeout)
+        if r.status_code != 200:
+            return []
+        raw = r.json()
+        if not isinstance(raw, list):
+            return []
+        out: list[dict] = []
+        for row in raw:
+            if not isinstance(row, dict):
+                continue
+            inst = row.get("instance") if isinstance(row.get("instance"), dict) else row
+            name = str(row.get("name") or inst.get("instanceName") or inst.get("name") or "").strip()
+            conn = str(
+                row.get("connectionStatus")
+                or inst.get("connectionStatus")
+                or inst.get("status")
+                or "close"
+            ).lower()
+            owner = str(row.get("ownerJid") or inst.get("owner") or inst.get("ownerJid") or "").split("@")[0]
+            profile = str(row.get("profileName") or inst.get("profileName") or "")
+            if name:
+                out.append({
+                    "name": name,
+                    "connection_status": conn,
+                    "connected": conn == "open",
+                    "owner_phone": owner,
+                    "profile_name": profile,
+                })
+        return out
+    except Exception:
+        return []
+
+
+def evo_check_number_exists(instance_name: str, phone: str, timeout: float = 10.0) -> tuple[bool, str]:
+    if not EVOLUTION_API_URL:
+        return False, "Brak EVOLUTION_API_URL"
+    digits = _evo_normalize_phone(phone)
+    if not digits:
+        return False, "Niepoprawny numer"
+    try:
+        r = requests.post(
+            f"{EVOLUTION_API_URL}/chat/whatsappNumbers/{instance_name}",
+            headers=_evo_headers(),
+            json={"numbers": [digits]},
+            timeout=timeout,
+        )
+        if r.status_code not in (200, 201):
+            return False, f"HTTP {r.status_code}"
+        data = r.json()
+        if isinstance(data, list) and data:
+            return bool(data[0].get("exists")), str(data[0].get("jid") or digits)
+        return False, "Brak danych"
+    except Exception as exc:
+        return False, str(exc)[:100]
+
+
+def evo_send_text(instance_name: str, phone: str, text: str, delay_ms: int = 3500, timeout: float = 20.0) -> tuple[bool, str]:
+    if not EVOLUTION_API_URL:
+        return False, "Brak EVOLUTION_API_URL"
+    digits = _evo_normalize_phone(phone)
+    if not digits:
+        return False, "Niepoprawny numer"
+    try:
+        r = requests.post(
+            f"{EVOLUTION_API_URL}/message/sendText/{instance_name}",
+            headers=_evo_headers(),
+            json={"number": digits, "text": text, "delay": delay_ms},
+            timeout=timeout,
+        )
+        if r.status_code in (200, 201):
+            return True, "OK"
+        return False, f"HTTP {r.status_code}: {r.text[:150]}"
+    except Exception as exc:
+        return False, str(exc)[:120]
+
+
+def whatsapp_worker_loop():
+    _wa_log("💬 Moduł WhatsApp gotowy (domyślnie PAUSED – czeka na QR i ręczne uruchomienie).")
+    while not stop_event.is_set():
+        check_and_roll_daily_stats()
+        with state_lock:
+            w_status = state.get("wa_status", "PAUSED")
+        if w_status != "RUNNING":
+            with state_lock:
+                state["wa_worker_phase"] = "PAUSED"
+                state["wa_next_send_at"] = 0.0
+            time.sleep(1.0)
+            continue
+
+        in_window, sched_reason = check_schedule_window()
+        if not in_window:
+            with state_lock:
+                state["wa_worker_phase"] = "NIGHT_SLEEP"
+                state["wa_worker_phase_detail"] = f"🌙 {sched_reason}"
+                state["wa_next_send_at"] = 0.0
+            time.sleep(2.0)
+            continue
+
+        with state_lock:
+            q_lines = [l for l in str(state.get("wa_queue") or "").splitlines() if l.strip()]
+            wa_limit = int(state.get("wa_daily_limit_per_instance", 20) or 20)
+            wa_per_inst = dict(state.get("wa_sent_today_per_instance") or {})
+            wa_step = int(state.get("wa_instance_step", 0) or 0)
+            configured_instances = list(state.get("wa_instances") or [])
+
+        if not q_lines:
+            with state_lock:
+                state["wa_worker_phase"] = "WAITING_FOR_LEADS"
+                state["wa_worker_phase_detail"] = "📭 Kolejka WhatsApp pusta"
+            time.sleep(2.0)
+            continue
+
+        live_instances = {it["name"]: it for it in evo_fetch_instances() if it.get("connected")}
+        avail = [
+            name for name in configured_instances
+            if name in live_instances and (wa_limit <= 0 or int(wa_per_inst.get(name, 0)) < wa_limit)
+        ]
+        if not avail:
+            with state_lock:
+                state["wa_worker_phase"] = "NO_CONNECTED_INSTANCE"
+                state["wa_worker_phase_detail"] = "⚠️ Brak połączonych telefonów WhatsApp (lub osiągnięty limit)"
+            time.sleep(3.0)
+            continue
+
+        inst_name = avail[wa_step % len(avail)]
+        first_line = q_lines[0].strip()
+        parsed = parse_csv_line(first_line)
+        if not parsed or not parsed.get("phone"):
+            with state_lock:
+                cur = [l for l in str(state.get("wa_queue") or "").splitlines() if l.strip()]
+                if cur and cur[0].strip() == first_line:
+                    cur.pop(0)
+                    state["wa_queue"] = "\n".join(cur)
+                    save_state()
+            continue
+
+        phone = parsed["phone"]
+        norm = normalize_blacklist_phone(phone) or phone
+        with state_lock:
+            wa_sent = set(state.get("wa_sent_numbers") or [])
+            is_blocked = (norm in blacklist_set) or (phone in blacklist_set)
+            is_dup = (norm in wa_sent) or (phone in wa_sent)
+            tpls = list(state.get("wa_templates") or DEFAULT_WA_TEMPLATES)
+
+        if is_blocked or is_dup:
+            reason = "Blacklista" if is_blocked else "Już wysłano na WhatsApp"
+            _wa_log(f"⏭ Pominięto {phone}: {reason}")
+            with state_lock:
+                cur = [l for l in str(state.get("wa_queue") or "").splitlines() if l.strip()]
+                if cur and cur[0].strip() == first_line:
+                    cur.pop(0)
+                    state["wa_queue"] = "\n".join(cur)
+                    save_state()
+            continue
+
+        has_wa, _ = evo_check_number_exists(inst_name, phone)
+        if not has_wa:
+            _wa_log(f"🚫 {phone} nie ma konta WhatsApp – pominięto.")
+            with state_lock:
+                cur = [l for l in str(state.get("wa_queue") or "").splitlines() if l.strip()]
+                if cur and cur[0].strip() == first_line:
+                    cur.pop(0)
+                    state["wa_queue"] = "\n".join(cur)
+                    save_state()
+            continue
+
+        dt_now = now_pl()
+        clean_name = _clean_lead_name_for_sms(parsed.get("name", ""))
+        wa_text = resolve_spintax(random.choice(tpls), {"name": clean_name, "city": parsed.get("city", ""), "dt": dt_now})
+        ok, detail = evo_send_text(inst_name, phone, wa_text)
+
+        with state_lock:
+            cur = [l for l in str(state.get("wa_queue") or "").splitlines() if l.strip()]
+            if cur and cur[0].strip() == first_line:
+                cur.pop(0)
+                state["wa_queue"] = "\n".join(cur)
+            state["wa_instance_step"] = wa_step + 1
+            if ok:
+                sent_list = state.setdefault("wa_sent_numbers", [])
+                sent_list.append(norm)
+                state["wa_sent_today_total"] = int(state.get("wa_sent_today_total", 0) or 0) + 1
+                per = state.setdefault("wa_sent_today_per_instance", {})
+                per[inst_name] = int(per.get(inst_name, 0) or 0) + 1
+                _wa_log(f"✅ WhatsApp wysłany do {phone} ({parsed.get('name') or '-'}) przez {inst_name}")
+            else:
+                _wa_log(f"❌ Błąd WhatsApp do {phone} ({inst_name}): {detail}")
+            save_state()
+
+        with state_lock:
+            imin = max(15.0, float(state.get("wa_interval_min", 120.0) or 120.0))
+            imax = max(imin, float(state.get("wa_interval_max", 300.0) or 300.0))
+        delay = random.uniform(imin, imax)
+        end_ts = time.time() + delay
+        while time.time() < end_ts and not stop_event.is_set():
+            if state.get("wa_status") != "RUNNING":
+                break
+            rem = max(0, int(end_ts - time.time()))
+            with state_lock:
+                state["wa_worker_phase"] = "WAITING_INTERVAL"
+                state["wa_worker_phase_detail"] = f"⏳ Kolejny WhatsApp za {rem // 60}m {rem % 60:02d}s ({inst_name})"
+                state["wa_next_send_at"] = end_ts
+            time.sleep(0.5)
 
 
 def delivery_monitor_loop():
@@ -1552,6 +2247,10 @@ def delivery_monitor_loop():
     while not stop_event.wait(DELIVERY_POLL_INTERVAL_SEC):
         try:
             process_pending_deliveries_once()
+        except Exception:
+            pass
+        try:
+            process_pending_canaries_once()
         except Exception:
             pass
         if time.time() - last_dev_check >= DEVICE_HEALTH_INTERVAL_SEC:
@@ -1696,8 +2395,14 @@ def worker_loop():
             sim_step = int(state.get("sim_step", 0))
 
         base_tpl = random.choice(templates_list)
-        text_spun = resolve_spintax(base_tpl, {"name": parsed["name"], "city": parsed["city"], "dt": dt_now})
-        final_text = apply_obfuscation(text_spun) if obfuscate else text_spun
+        clean_lead_name = _clean_lead_name_for_sms(parsed.get("name", ""))
+        text_spun = resolve_spintax(base_tpl, {"name": clean_lead_name, "city": parsed["city"], "dt": dt_now})
+        with state_lock:
+            use_strict_gsm7 = bool(state.get("gsm7_strict_enabled", True))
+        if obfuscate:
+            final_text = apply_obfuscation(text_spun, strict_gsm7=use_strict_gsm7)
+        else:
+            final_text = sanitize_gsm7(text_spun) if use_strict_gsm7 else text_spun
 
         sim_info = active_sims[sim_step % len(active_sims)]
         current_dev = sim_info["device_id"]
@@ -1803,6 +2508,17 @@ def worker_loop():
 
         if success:
             save_sent_numbers()
+            with state_lock:
+                do_canary = bool(state.get("canary_enabled", True))
+                c_int = max(5, int(state.get("canary_interval_sms", CANARY_DEFAULT_INTERVAL_SMS) or CANARY_DEFAULT_INTERVAL_SMS))
+                sim_sent_now = int((state.get("sent_today_per_sim") or {}).get(sim_info["key"], 0) or 0)
+            if do_canary and sim_sent_now > 0 and (sim_sent_now % c_int == 0):
+                if pick_canary_receiver(int(sim_info["device_id"])):
+                    threading.Thread(
+                        target=send_canary_for_sim,
+                        args=(int(sim_info["device_id"]), int(sim_info["slot"])),
+                        daemon=True,
+                    ).start()
 
         # 8. Odczekaj duży, bezpieczny odstęp przed kolejnym SMS-em (z dynamiczną reakcją na zmiany w UI!)
         with state_lock:
@@ -1875,6 +2591,7 @@ async def lifespan(app: FastAPI):
     ensure_worker_running()
     threading.Thread(target=blacklist_sync_loop, daemon=True).start()
     threading.Thread(target=delivery_monitor_loop, daemon=True).start()
+    threading.Thread(target=whatsapp_worker_loop, daemon=True).start()
     yield
     stop_event.set()
 
@@ -1933,7 +2650,7 @@ async def get_state():
             "interval_min": state.get("interval_min", 180.0),
             "interval_max": state.get("interval_max", 420.0),
             "same_phone_cooldown": state.get("same_phone_cooldown", 45.0),
-            "daily_limit_per_sim": state.get("daily_limit_per_sim", 50),
+            "daily_limit_per_sim": state.get("daily_limit_per_sim", 40),
             "schedule_enabled": state.get("schedule_enabled", True),
             "workdays_start": state.get("workdays_start", "09:00"),
             "workdays_end": state.get("workdays_end", "17:30"),
@@ -1941,6 +2658,7 @@ async def get_state():
             "weekend_end": state.get("weekend_end", "16:00"),
             "active_days": state.get("active_days", [0, 1, 2, 3, 4, 5, 6]),
             "obfuscation_enabled": state.get("obfuscation_enabled", True),
+            "gsm7_strict_enabled": state.get("gsm7_strict_enabled", True),
             "skip_duplicates": state.get("skip_duplicates", True),
             "smart_greeting_enabled": state.get("smart_greeting_enabled", True),
             "sent_today_total": state.get("sent_today_total", 0),
@@ -1956,6 +2674,29 @@ async def get_state():
             "auto_requeue_failed": state.get("auto_requeue_failed", True),
             "sim_health": state.get("sim_health", {}),
             "device_health": state.get("device_health", {}),
+            "canary_enabled": state.get("canary_enabled", True),
+            "canary_interval_sms": state.get("canary_interval_sms", CANARY_DEFAULT_INTERVAL_SMS),
+            "canary_timeout_sec": state.get("canary_timeout_sec", CANARY_DEFAULT_TIMEOUT_SEC),
+            "canary_auto_pause_shadowban": state.get("canary_auto_pause_shadowban", True),
+            "canary_receiver_fallback": state.get("canary_receiver_fallback", ""),
+            "sim_phone_numbers": state.get("sim_phone_numbers", {}),
+            "sim_smsgate_hints": state.get("sim_smsgate_hints", {}),
+            "pending_canaries": state.get("pending_canaries", []),
+            "canary_history": list(reversed((state.get("canary_history") or [])[-20:])),
+            "wa_configured": bool(EVOLUTION_API_URL),
+            "wa_status": state.get("wa_status", "PAUSED"),
+            "wa_worker_phase": state.get("wa_worker_phase", "PAUSED"),
+            "wa_worker_phase_detail": state.get("wa_worker_phase_detail", ""),
+            "wa_instances": state.get("wa_instances", ["tel1", "tel2", "tel3", "tel4"]),
+            "wa_daily_limit_per_instance": state.get("wa_daily_limit_per_instance", 20),
+            "wa_interval_min": state.get("wa_interval_min", 120.0),
+            "wa_interval_max": state.get("wa_interval_max", 300.0),
+            "wa_sent_today_total": state.get("wa_sent_today_total", 0),
+            "wa_sent_today_per_instance": state.get("wa_sent_today_per_instance", {}),
+            "wa_queue_count": len([l for l in str(state.get("wa_queue") or "").splitlines() if l.strip()]),
+            "wa_queue": state.get("wa_queue", ""),
+            "wa_templates": state.get("wa_templates", DEFAULT_WA_TEMPLATES),
+            "wa_logs": state.get("wa_logs", []),
             "last_sent_info": state.get("last_sent_info"),
             "logs": state.get("logs", []),
         })
@@ -2010,6 +2751,8 @@ async def save_config(request: Request):
             state["active_days"] = [int(d) for d in data["active_days"] if str(d).isdigit()]
         if "obfuscation_enabled" in data:
             state["obfuscation_enabled"] = bool(data["obfuscation_enabled"])
+        if "gsm7_strict_enabled" in data:
+            state["gsm7_strict_enabled"] = bool(data["gsm7_strict_enabled"])
         if "skip_duplicates" in data:
             state["skip_duplicates"] = bool(data["skip_duplicates"])
         if "smart_greeting_enabled" in data:
@@ -2023,6 +2766,23 @@ async def save_config(request: Request):
                 pass
         if "auto_requeue_failed" in data:
             state["auto_requeue_failed"] = bool(data["auto_requeue_failed"])
+        if "canary_enabled" in data:
+            state["canary_enabled"] = bool(data["canary_enabled"])
+        if "canary_auto_pause_shadowban" in data:
+            state["canary_auto_pause_shadowban"] = bool(data["canary_auto_pause_shadowban"])
+        if "canary_interval_sms" in data:
+            try:
+                state["canary_interval_sms"] = max(5, min(200, int(float(data["canary_interval_sms"]))))
+            except (ValueError, TypeError):
+                pass
+        if "canary_timeout_sec" in data:
+            try:
+                state["canary_timeout_sec"] = max(20.0, min(300.0, float(data["canary_timeout_sec"])))
+            except (ValueError, TypeError):
+                pass
+        if "canary_receiver_fallback" in data:
+            raw_fb = str(data["canary_receiver_fallback"] or "").strip()
+            state["canary_receiver_fallback"] = (normalize_blacklist_phone(raw_fb) or raw_fb) if raw_fb else ""
 
     save_state()
     return {"status": "ok"}
@@ -2442,21 +3202,30 @@ async def test_spintax(request: Request):
             pass
 
     tod = get_time_of_day_context(test_dt)
+    clean_name = _clean_lead_name_for_sms(str(data.get("name", "Willa Panorama")))
     sample_context = {
-        "name": data.get("name", "Willa Panorama"),
+        "name": clean_name,
         "city": data.get("city", "Zakopane"),
         "dt": test_dt,
         "smart_greeting": bool(data.get("smart_greeting", state.get("smart_greeting_enabled", True))),
     }
     spun = resolve_spintax(tpl, sample_context)
-    obfuscated = apply_obfuscation(spun) if state.get("obfuscation_enabled", True) else spun
+    strict_gsm7 = bool(state.get("gsm7_strict_enabled", True))
+    if state.get("obfuscation_enabled", True):
+        obfuscated = apply_obfuscation(spun, strict_gsm7=strict_gsm7)
+    else:
+        obfuscated = sanitize_gsm7(spun) if strict_gsm7 else spun
+    seg_info = count_sms_segments(obfuscated)
     return {
         "status": "ok",
         "variants_count": len(templates_list),
         "raw_template": tpl,
         "spun": spun,
         "final": obfuscated,
-        "char_count": len(obfuscated),
+        "char_count": seg_info["chars"],
+        "encoding": seg_info["encoding"],
+        "segments": seg_info["segments"],
+        "max_single": seg_info["max_single"],
         "simulated_time": test_dt.strftime("%H:%M"),
         "is_evening": tod["is_evening"],
         "pora_dnia": tod["pora_dnia"],
@@ -2516,3 +3285,300 @@ async def api_blacklist_remove(request: Request):
 async def api_blacklist_sync():
     res = await asyncio.to_thread(sync_blacklist_from_kombajn, 6.0)
     return {"status": "ok", **res}
+
+
+# ──────────────────────────────────────────────
+# API SPRAWDZARKI MIĘDZY TELEFONAMI (CANARY) I NUMERÓW SIM
+# ──────────────────────────────────────────────
+@app.post("/api/sim/phone-number")
+async def api_save_sim_phone_number(request: Request):
+    data = await request.json()
+    if "canary_receiver_fallback" in data:
+        raw_fb = str(data.get("canary_receiver_fallback") or "").strip()
+        norm_fb = (normalize_blacklist_phone(raw_fb) or raw_fb) if raw_fb else ""
+        with state_lock:
+            state["canary_receiver_fallback"] = norm_fb
+            save_state()
+        return {"status": "ok", "canary_receiver_fallback": norm_fb}
+
+    dev_id = int(data.get("device_id", 0))
+    slot = int(data.get("slot", 1))
+    raw_ph = str(data.get("phone_number") or "").strip()
+    norm_ph = (normalize_blacklist_phone(raw_ph) or raw_ph) if raw_ph else ""
+    s_key = f"{dev_id}_{slot}"
+    with state_lock:
+        nums = state.setdefault("sim_phone_numbers", {})
+        if norm_ph:
+            nums[s_key] = norm_ph
+        else:
+            nums.pop(s_key, None)
+        save_state()
+    return {"status": "ok", "sim_key": s_key, "phone_number": norm_ph}
+
+
+@app.post("/api/canary/inbound")
+async def api_canary_inbound(request: Request):
+    data = await request.json()
+    res = handle_canary_inbound(
+        from_phone=str(data.get("from_phone") or ""),
+        to_device_id=data.get("to_device_id", 0),
+        to_sim=data.get("to_sim", 1),
+        text=str(data.get("text") or ""),
+        secret=str(data.get("secret") or ""),
+        msg_id=str(data.get("msg_id") or ""),
+    )
+    return res
+
+
+@app.get("/api/canary/status")
+async def api_canary_status():
+    with state_lock:
+        return {
+            "status": "ok",
+            "canary_enabled": state.get("canary_enabled", True),
+            "canary_interval_sms": state.get("canary_interval_sms", CANARY_DEFAULT_INTERVAL_SMS),
+            "canary_timeout_sec": state.get("canary_timeout_sec", CANARY_DEFAULT_TIMEOUT_SEC),
+            "canary_auto_pause_shadowban": state.get("canary_auto_pause_shadowban", True),
+            "canary_receiver_fallback": state.get("canary_receiver_fallback", ""),
+            "sim_phone_numbers": state.get("sim_phone_numbers", {}),
+            "sim_smsgate_hints": state.get("sim_smsgate_hints", {}),
+            "sim_health": state.get("sim_health", {}),
+            "pending_canaries": state.get("pending_canaries", []),
+            "canary_history": list(reversed((state.get("canary_history") or [])[-30:])),
+        }
+
+
+@app.post("/api/canary/run")
+async def api_canary_run(request: Request):
+    try:
+        data = await request.json()
+    except Exception:
+        data = {}
+
+    mode = str(data.get("mode") or "single").strip().lower()
+    target_phone = str(data.get("target_phone") or "").strip()
+
+    if mode == "audit_all":
+        include_disabled = bool(data.get("include_disabled", False))
+        with state_lock:
+            sims_to_test: list[tuple[int, int]] = []
+            for dev in state.get("devices") or []:
+                did = int(dev.get("id", 0))
+                dh = (state.get("device_health") or {}).get(str(did)) or {}
+                if dh.get("checked_at") and dh.get("online") is False:
+                    continue
+                for sim in dev.get("sims") or []:
+                    if sim.get("enabled") or include_disabled:
+                        sims_to_test.append((did, int(sim.get("slot", 1))))
+
+        started: list[dict] = []
+        deferred: list[tuple[int, int]] = []
+        errors: list[str] = []
+
+        def _run_batch():
+            nonlocal deferred
+            for did, slot in sims_to_test:
+                rec = pick_canary_receiver(did) if not target_phone else {"phone": target_phone}
+                if not rec or not rec.get("phone"):
+                    deferred.append((did, slot))
+                    continue
+                res = send_canary_for_sim(did, slot, target_phone=target_phone)
+                if res.get("status") == "ok":
+                    started.append(res["canary"])
+                else:
+                    errors.append(res.get("message") or f"Tel {did} SIM {slot}")
+                time.sleep(1.5)
+
+            if deferred:
+                def _phase2_deferred():
+                    deadline = time.time() + 35.0
+                    pending_def = list(deferred)
+                    while pending_def and time.time() < deadline and not stop_event.is_set():
+                        time.sleep(3.0)
+                        next_pending: list[tuple[int, int]] = []
+                        for d_id, sl in pending_def:
+                            rec = pick_canary_receiver(d_id)
+                            if rec and rec.get("phone"):
+                                send_canary_for_sim(d_id, sl)
+                                time.sleep(1.5)
+                            else:
+                                next_pending.append((d_id, sl))
+                        pending_def = next_pending
+
+                threading.Thread(target=_phase2_deferred, daemon=True).start()
+
+        await asyncio.to_thread(_run_batch)
+        return {
+            "status": "ok" if (started or deferred) else "error",
+            "started_count": len(started),
+            "deferred_count": len(deferred),
+            "errors": errors,
+            "message": f"Uruchomiono kanarka dla {len(started)} kart SIM" + (f" ({len(deferred)} oczekuje na wykrycie numeru zwrotnego)" if deferred else ""),
+        }
+
+    dev_id = int(data.get("device_id", 1))
+    slot = int(data.get("slot", 1))
+    res = await asyncio.to_thread(send_canary_for_sim, dev_id, slot, target_phone)
+    return res
+
+
+# ──────────────────────────────────────────────
+# API MODUŁU WHATSAPP (EVOLUTION API + CHATWOOT)
+# ──────────────────────────────────────────────
+@app.get("/api/whatsapp/status")
+async def api_whatsapp_status():
+    instances = await asyncio.to_thread(evo_fetch_instances) if EVOLUTION_API_URL else []
+    with state_lock:
+        return {
+            "status": "ok",
+            "wa_configured": bool(EVOLUTION_API_URL),
+            "evolution_url": EVOLUTION_API_URL,
+            "wa_status": state.get("wa_status", "PAUSED"),
+            "wa_worker_phase": state.get("wa_worker_phase", "PAUSED"),
+            "wa_worker_phase_detail": state.get("wa_worker_phase_detail", ""),
+            "wa_instances": state.get("wa_instances", ["tel1", "tel2", "tel3", "tel4"]),
+            "wa_daily_limit_per_instance": state.get("wa_daily_limit_per_instance", 20),
+            "wa_interval_min": state.get("wa_interval_min", 120.0),
+            "wa_interval_max": state.get("wa_interval_max", 300.0),
+            "wa_sent_today_total": state.get("wa_sent_today_total", 0),
+            "wa_sent_today_per_instance": state.get("wa_sent_today_per_instance", {}),
+            "wa_queue_count": len([l for l in str(state.get("wa_queue") or "").splitlines() if l.strip()]),
+            "wa_queue": state.get("wa_queue", ""),
+            "wa_logs": state.get("wa_logs", []),
+            "live_instances": instances,
+        }
+
+
+@app.get("/api/whatsapp/qr/{instance_name}")
+async def api_whatsapp_qr(instance_name: str):
+    if not EVOLUTION_API_URL:
+        return {"status": "error", "message": "Evolution API URL nie jest skonfigurowany."}
+    try:
+        r = await asyncio.to_thread(
+            requests.get,
+            f"{EVOLUTION_API_URL}/instance/connect/{instance_name}",
+            headers=_evo_headers(),
+            timeout=15,
+        )
+        if r.status_code not in (200, 201):
+            return {"status": "error", "message": f"Evolution API HTTP {r.status_code}: {r.text[:150]}"}
+        body = r.json() if r.text else {}
+        b64 = str(body.get("base64") or "")
+        if b64 and not b64.startswith("data:image"):
+            b64 = f"data:image/png;base64,{b64}"
+        return {
+            "status": "ok",
+            "instance": instance_name,
+            "base64": b64,
+            "code": body.get("code") or "",
+            "pairingCode": body.get("pairingCode") or "",
+            "raw": body,
+        }
+    except Exception as exc:
+        return {"status": "error", "message": f"Błąd pobierania QR: {exc}"}
+
+
+@app.post("/api/whatsapp/config")
+async def api_whatsapp_config(request: Request):
+    data = await request.json()
+    with state_lock:
+        if "wa_queue" in data:
+            raw_q = str(data["wa_queue"] or "")
+            q_lines = [l for l in raw_q.splitlines() if l.strip()]
+            kept_q, _ = _filter_queue_lines_against_blacklist(q_lines)
+            state["wa_queue"] = "\n".join(kept_q)
+        if "wa_daily_limit_per_instance" in data:
+            try:
+                state["wa_daily_limit_per_instance"] = max(0, int(float(data["wa_daily_limit_per_instance"])))
+            except (ValueError, TypeError):
+                pass
+        if "wa_interval_min" in data:
+            try:
+                state["wa_interval_min"] = max(15.0, float(data["wa_interval_min"]))
+            except (ValueError, TypeError):
+                pass
+        if "wa_interval_max" in data:
+            try:
+                state["wa_interval_max"] = max(state.get("wa_interval_min", 120.0), float(data["wa_interval_max"]))
+            except (ValueError, TypeError):
+                pass
+        save_state()
+    return {"status": "ok"}
+
+
+@app.post("/api/whatsapp/queue/append")
+async def api_whatsapp_queue_append(request: Request):
+    data = await request.json()
+    raw_new = str(data.get("csv") or "").strip()
+    if not raw_new:
+        return {"status": "error", "message": "Wklej wiersze CSV lub numery."}
+    added = []
+    with state_lock:
+        existing = [l.strip() for l in str(state.get("wa_queue") or "").splitlines() if l.strip()]
+        seen_nums = set(state.get("wa_sent_numbers") or [])
+        for el in existing:
+            p = parse_csv_line(el)
+            if p and p.get("phone"):
+                seen_nums.add(normalize_blacklist_phone(p["phone"]) or p["phone"])
+        for line in raw_new.splitlines():
+            s = line.strip()
+            if not s:
+                continue
+            p = parse_csv_line(s)
+            if not p or not p.get("phone"):
+                continue
+            norm = normalize_blacklist_phone(p["phone"]) or p["phone"]
+            if norm in blacklist_set or norm in seen_nums:
+                continue
+            seen_nums.add(norm)
+            added.append(s)
+        if added:
+            state["wa_queue"] = "\n".join(existing + added)
+            save_state()
+    _wa_log(f"➕ Dodano {len(added)} leadów do kolejki WhatsApp.")
+    return {"status": "ok", "added": len(added), "message": f"Dodano {len(added)} leadów do kolejki WhatsApp."}
+
+
+@app.post("/api/whatsapp/check-number")
+async def api_whatsapp_check_number(request: Request):
+    data = await request.json()
+    inst = str(data.get("instance") or "tel1")
+    phone = str(data.get("phone") or "").strip()
+    exists, info = await asyncio.to_thread(evo_check_number_exists, inst, phone)
+    return {"status": "ok", "exists": exists, "info": info}
+
+
+@app.post("/api/whatsapp/test")
+async def api_whatsapp_test(request: Request):
+    data = await request.json()
+    inst = str(data.get("instance") or "tel1")
+    phone = str(data.get("phone") or "").strip()
+    text = str(data.get("text") or "Test polaczenia WhatsApp -> Chatwoot (BroSystems)").strip()
+    ok, detail = await asyncio.to_thread(evo_send_text, inst, phone, text, 1500)
+    if ok:
+        _wa_log(f"🧪 Wysłano test WhatsApp z {inst} na {phone}")
+        return {"status": "ok", "message": f"✅ Wysłano test WhatsApp z {inst} na {phone}!"}
+    return {"status": "error", "message": f"❌ Błąd WhatsApp ({inst}): {detail}"}
+
+
+@app.post("/api/whatsapp/start")
+async def api_whatsapp_start():
+    with state_lock:
+        state["wa_status"] = "RUNNING"
+        state["wa_worker_phase"] = "RUNNING"
+        state["wa_worker_phase_detail"] = "Aktywny – sprawdza kolejkę i połączone telefony"
+        save_state()
+    _wa_log("▶ Moduł WhatsApp WŁĄCZONY.")
+    return {"status": "ok"}
+
+
+@app.post("/api/whatsapp/pause")
+async def api_whatsapp_pause():
+    with state_lock:
+        state["wa_status"] = "PAUSED"
+        state["wa_worker_phase"] = "PAUSED"
+        state["wa_worker_phase_detail"] = "Wstrzymano ręcznie (PAUZA)"
+        state["wa_next_send_at"] = 0.0
+        save_state()
+    _wa_log("⏸ Moduł WhatsApp wstrzymany (PAUZA).")
+    return {"status": "ok"}
