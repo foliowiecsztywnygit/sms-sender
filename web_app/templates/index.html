@@ -212,8 +212,8 @@
         /* Karty Telefonów i SIM */
         .devices-grid {
             display: grid;
-            grid-template-columns: repeat(auto-fit, minmax(210px, 1fr));
-            gap: 10px;
+            grid-template-columns: repeat(auto-fit, minmax(330px, 1fr));
+            gap: 14px;
         }
 
         .device-card {
@@ -224,12 +224,15 @@
             display: flex;
             flex-direction: column;
             gap: 10px;
+            min-width: 0;
+            overflow: hidden;
         }
 
         .device-header {
             display: flex;
             justify-content: space-between;
             align-items: center;
+            gap: 8px;
         }
 
         .device-name {
@@ -248,8 +251,8 @@
         }
 
         .sim-slots-row {
-            display: grid;
-            grid-template-columns: 1fr 1fr;
+            display: flex;
+            flex-direction: column;
             gap: 8px;
         }
 
@@ -258,10 +261,12 @@
             padding: 8px 10px;
             display: flex;
             flex-direction: column;
-            gap: 6px;
+            gap: 5px;
             transition: all 0.15s;
             border: 1px solid var(--border-color);
             background-color: var(--bg-color);
+            min-width: 0;
+            overflow: hidden;
         }
 
         .sim-pill.active {
@@ -312,11 +317,68 @@
         .dot-broken { background: var(--accent-red); color: #11111b; }
 
         .sim-err-note {
-            font-size: 10.5px;
+            font-size: 11px;
             color: var(--accent-red);
             font-weight: 600;
-            word-break: break-word;
+            white-space: nowrap;
+            overflow: hidden;
+            text-overflow: ellipsis;
             line-height: 1.3;
+        }
+
+        /* Główne zakładki panelu */
+        .main-nav-tabs {
+            display: flex;
+            gap: 8px;
+            flex-wrap: wrap;
+            background-color: var(--card-bg);
+            border: 1px solid var(--border-color);
+            border-radius: 8px;
+            padding: 8px 10px;
+        }
+
+        .main-nav-btn {
+            background-color: var(--panel-bg);
+            color: var(--text-muted);
+            border: 1px solid var(--border-color);
+            border-radius: 6px;
+            padding: 8px 15px;
+            font-size: 13px;
+            font-weight: 700;
+            cursor: pointer;
+            display: inline-flex;
+            align-items: center;
+            gap: 7px;
+            transition: all 0.15s;
+        }
+
+        .main-nav-btn:hover {
+            color: var(--text-color);
+            border-color: var(--accent-blue);
+        }
+
+        .main-nav-btn.active {
+            background-color: var(--accent-blue);
+            color: #11111b;
+            border-color: var(--accent-blue);
+        }
+
+        .main-nav-badge {
+            font-size: 11px;
+            padding: 1px 6px;
+            border-radius: 10px;
+            font-weight: 800;
+            background: rgba(17, 17, 27, 0.25);
+        }
+
+        .tab-panel {
+            display: none;
+            flex-direction: column;
+            gap: 14px;
+        }
+
+        .tab-panel.active {
+            display: flex;
         }
 
         .dev-badge {
@@ -606,6 +668,26 @@
             </div>
         </div>
 
+        <!-- NAWIGACJA ZAKŁADKOWA -->
+        <div class="main-nav-tabs" id="mainNavTabs">
+            <button type="button" class="main-nav-btn active" data-tab="phones" onclick="selectMainTab('phones')">
+                <span>📱 Telefony i Audyt</span>
+                <span id="navBadgeRepl" class="main-nav-badge" style="display: none; background: var(--accent-red); color: #11111b;">0</span>
+            </button>
+            <button type="button" class="main-nav-btn" data-tab="leads" onclick="selectMainTab('leads')">
+                <span>📋 Leady i Skrypty</span>
+                <span id="navBadgeQueue" class="main-nav-badge">0</span>
+            </button>
+            <button type="button" class="main-nav-btn" data-tab="whatsapp" onclick="selectMainTab('whatsapp')">
+                <span>💬 WhatsApp</span>
+                <span id="navBadgeWa" class="main-nav-badge">PAUZA</span>
+            </button>
+            <button type="button" class="main-nav-btn" data-tab="settings" onclick="selectMainTab('settings')">
+                <span>⚙️ Rytm i Logi</span>
+            </button>
+        </div>
+
+        <div id="tab-phones" class="tab-panel active">
         <!-- 3. ZARZĄDZANIE TELEFONAMI I KARTAMI SIM W CZASIE RZECZYWISTYM -->
         <div class="section-card">
             <div class="section-header">
@@ -678,7 +760,9 @@
                 </div>
             </div>
         </div>
+        </div>
 
+        <div id="tab-settings" class="tab-panel">
         <!-- 4. ODSTĘPY CZASOWE, LIMITY I HARMONOGRAM DOBOWY (7 DNI W TYGODNIU) -->
         <div class="section-card">
             <div class="section-header">
@@ -785,7 +869,9 @@
                 </div>
             </div>
         </div>
+        </div>
 
+        <div id="tab-leads" class="tab-panel">
         <!-- 5. KOLEJKA LEADÓW: DORZUCANIE W LOCIE + PODGLĄD KOLEJKI -->
         <div class="section-card">
             <div class="section-header">
@@ -868,7 +954,9 @@
                 <div id="spintaxPreviewText" style="font-family: 'Consolas', monospace; color: var(--text-color);"></div>
             </div>
         </div>
+        </div>
 
+        <div id="tab-whatsapp" class="tab-panel">
         <!-- 6B. WHATSAPP NA TELEFONACH (EVOLUTION API + CHATWOOT) -->
         <div class="section-card" style="border-color: rgba(166, 227, 161, 0.45);">
             <div class="section-header">
@@ -909,6 +997,7 @@
                 </div>
             </div>
         </div>
+        </div>
 
         <!-- 7. LOG ZDARZEŃ -->
         <div class="section-card">
@@ -918,6 +1007,15 @@
             <div id="logArea" class="log-container"></div>
         </div>
     </div>
+
+    <script id="tabReorderHelper">
+        // Przenieś #logArea sekcję do #tab-settings, żeby Rytm i Logi były w jednej zakładce
+        (function() {
+            const tabSettings = document.getElementById('tab-settings');
+            const logCard = document.getElementById('logArea')?.closest('.section-card');
+            if (tabSettings && logCard) tabSettings.appendChild(logCard);
+        })();
+    </script>
 
     <!-- MODAL DODAWANIA / EDYCJI TELEFONU -->
     <div id="deviceModal" class="modal-backdrop">
@@ -1289,10 +1387,11 @@
                         ? `<button type="button" class="btn btn-start btn-sm" style="padding: 1px 6px; font-size: 10px;" onclick="markSimReplaced(${dev.id}, ${sim.slot})" title="Potwierdź włożenie nowej karty SIM (start rozgrzewki)">✅ Wymieniona</button>`
                         : `<button type="button" class="btn btn-secondary btn-sm" style="padding: 1px 5px; font-size: 10px;" onclick="markSimForReplacement(${dev.id}, ${sim.slot})" title="Oznacz tę kartę jako spaloną / do wymiany">🔁</button>`;
 
-                    const errText = needsRepl ? (sh.replacement_reason || sh.last_error || '') : (sh.last_error || '');
-                    const errLine = (failToday > 0 || isAutoOff || needsRepl || (sh.last_error && consecFail > 0) || sh.canary_last_error)
-                        ? `<div class="sim-err-note">${failToday > 0 ? `❌ ${failToday} fail dziś` : ''}${errText ? `${failToday > 0 ? ' • ' : ''}${escapeHtml(errText)}` : ''}</div>`
-                        : '';
+                    const errText = needsRepl ? '' : (sh.last_error || '');
+                    const fullErrTitle = needsRepl ? (sh.replacement_reason || 'Wymaga wymiany') : (sh.last_error || sh.canary_last_error || '');
+                    const errLine = (failToday > 0 || isAutoOff || (sh.last_error && consecFail > 0)) && !needsRepl
+                        ? `<div class="sim-err-note" title="${escapeHtml(fullErrTitle)}">${failToday > 0 ? `❌ ${failToday} fail dziś` : ''}${errText ? `${failToday > 0 ? ' • ' : ''}${escapeHtml(errText)}` : ''}</div>`
+                        : (needsRepl && fullErrTitle ? `<div class="sim-err-note" title="${escapeHtml(fullErrTitle)}">⚠️ ${escapeHtml(fullErrTitle)}</div>` : '');
 
                     return `
                         <div class="sim-pill ${pillCls}">
@@ -1714,6 +1813,18 @@
                 }
 
                 document.getElementById('phaseDetail').innerText = data.worker_phase_detail || '';
+
+                // Plakietki zakładek głównych
+                const bRepl = document.getElementById('navBadgeRepl');
+                if (bRepl) {
+                    const rCnt = data.sims_needing_replacement_count || 0;
+                    bRepl.innerText = rCnt;
+                    bRepl.style.display = rCnt > 0 ? 'inline-block' : 'none';
+                }
+                const bQueue = document.getElementById('navBadgeQueue');
+                if (bQueue) bQueue.innerText = data.queue_count ?? 0;
+                const bWa = document.getElementById('navBadgeWa');
+                if (bWa) bWa.innerText = data.wa_status === 'RUNNING' ? 'AKTYWNY' : 'PAUZA';
 
                 // KPI
                 document.getElementById('kpiQueueCount').innerText = data.queue_count;
@@ -2196,6 +2307,24 @@
             alert(data.message);
             fetchState();
         }
+
+        function selectMainTab(tabId) {
+            const valid = ['phones', 'leads', 'whatsapp', 'settings'];
+            const target = valid.includes(tabId) ? tabId : 'phones';
+            document.querySelectorAll('#mainNavTabs .main-nav-btn').forEach(btn => {
+                btn.classList.toggle('active', btn.getAttribute('data-tab') === target);
+            });
+            document.querySelectorAll('.tab-panel').forEach(panel => {
+                panel.classList.toggle('active', panel.id === `tab-${target}`);
+            });
+            try { localStorage.setItem('samograj_active_tab', target); } catch (e) {}
+            if (target === 'whatsapp') refreshWhatsappStatus();
+        }
+
+        try {
+            const savedTab = localStorage.getItem('samograj_active_tab');
+            if (savedTab) selectMainTab(savedTab);
+        } catch (e) {}
 
         setInterval(fetchState, 1000);
         setInterval(refreshWhatsappStatus, 10000);

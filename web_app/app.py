@@ -1563,7 +1563,9 @@ def process_pending_deliveries_once(now_ts: float | None = None, timeout: float 
 def _normalize_carrier_hint(raw_carrier: str) -> str:
     c = str(raw_carrier or "").strip()
     low = c.lower()
-    if "ange" in low or "orange" in low:
+    if "wifi" in low:
+        return "Orange WiFi"
+    if "e.pl" in low or "ange" in low or "orange" in low:
         return "Orange"
     if "play" in low:
         return "Play"
