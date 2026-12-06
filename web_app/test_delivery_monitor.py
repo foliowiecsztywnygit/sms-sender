@@ -301,21 +301,19 @@ def test_device_test_endpoint_reports_real_phone_failure_and_success(
         assert j_ok["delivery_state"] == "Sent"
 
 
-def test_v8_templates_strict_single_segment_gsm7(isolated_samograj) -> None:
+def test_v9_templates_strict_single_segment_gsm7(isolated_samograj) -> None:
     app = isolated_samograj
     dt_day = app.now_pl().replace(hour=12, minute=0)
     dt_eve = app.now_pl().replace(hour=20, minute=0)
 
-    # Sprawdź zarówno fallback (pusta nazwa), jak i maksymalną dozwoloną nazwę obiektu (22 zn.) + bardzo długą nazwę z CSV
-    names = ["", "Willa Pod Gwiazdami 12", "Bardzo Długi Ośrodek Wypoczynkowy Sp. z o.o. w Zakopanem"]
     for day_key, raw in app.DEFAULT_DAILY_TEMPLATES.items():
         variants = [v.strip() for v in raw.split("---") if v.strip()]
-        assert len(variants) == 6
+        assert len(variants) == 14
         for tpl in variants:
-            for nm in names:
-                clean_nm = app._clean_lead_name_for_sms(nm)
-                for dt_val in (dt_day, dt_eve):
-                    spun = app.resolve_spintax(tpl, {"name": clean_nm, "city": "Zakopane", "dt": dt_val})
+            assert "{name" not in tpl.lower()
+            for dt_val in (dt_day, dt_eve):
+                for _ in range(10):
+                    spun = app.resolve_spintax(tpl, {"name": "Sanatorium Testowe", "city": "Zakopane", "dt": dt_val})
                     final = app.apply_obfuscation(spun, strict_gsm7=True)
                     seg = app.count_sms_segments(final)
                     assert seg["encoding"] == "GSM-7", f"Day {day_key} non-GSM7: {final}"
@@ -324,6 +322,7 @@ def test_v8_templates_strict_single_segment_gsm7(isolated_samograj) -> None:
                     low = final.lower()
                     assert "blik" not in low
                     assert "prowizj" not in low
+                    assert "podglad rezerwacji" not in low
 
 
 def test_canary_shadow_ban_hard_fail_and_auto_discovery(
