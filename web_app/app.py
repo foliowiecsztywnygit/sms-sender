@@ -126,29 +126,29 @@ DEFAULT_DEVICES = [
 # Składnia {PORA: rano (do 12:00) | popołudnie (12:00-17:00) | wieczór (od 17:00)}
 # gwarantuje brak oksymoronów (np. brak "wieczornej kawy" czy "poranka" wieczorem).
 # ──────────────────────────────────────────────
-TEMPLATES_VERSION = 9
+TEMPLATES_VERSION = 10
 
-_V9_SMS_VARIANTS = [
-    "{PORA: Dzien dobry | Dzien dobry | Dobry wieczor}, {tu Krzysztof | Krzysztof z tej strony}. Robie strony z rezerwacjami online dla noclegow. Macie u siebie taki system, czy tylko telefon?",
-    "{PORA: Dzien dobry | Dzien dobry | Dobry wieczor}, {tu Krzysztof | Krzysztof z tej strony}. Zrobilem przykladowa strone z rezerwacja pokoi pod Was - podeslac link do obejrzenia?",
-    "{PORA: Dzien dobry | Dzien dobry | Dobry wieczor}, {tu Krzysztof | Krzysztof z tej strony}. Krotkie pytanie: goscie moga rezerwowac noclegi bezposrednio na Waszej stronie, czy tylko telefonicznie?",
-    "{PORA: Dzien dobry | Dzien dobry | Dobry wieczor}, {tu Krzysztof | Krzysztof z tej strony}. Przygotowalem przyklad wlasnej strony z kalendarzem noclegow pod Was - moge wyslac link?",
-    "{PORA: Dzien dobry | Dzien dobry | Dobry wieczor}, {tu Krzysztof | Krzysztof z tej strony}. Pomagam obiektom uruchomic wlasne rezerwacje na stronie. Czy u Was to aktualny temat?",
-    "{PORA: Dzien dobry | Dzien dobry | Dobry wieczor}, {tu Krzysztof | Krzysztof z tej strony}. Stworzylem probna wersje strony rezerwacyjnej pod Was - zerkniecie w wolnej chwili?",
-    "{PORA: Dzien dobry | Dzien dobry | Dobry wieczor}, {tu Krzysztof | Krzysztof z tej strony}. Tworze proste strony z kalendarzem rezerwacji dla obiektow noclegowych. Moge podeslac przyklad pod Was?",
-    "{PORA: Dzien dobry | Dzien dobry | Dobry wieczor}, {tu Krzysztof | Krzysztof z tej strony}. Mam gotowy projekt strony internetowej z rezerwacja pobytu pod Was - podeslac link na 1 min?",
-    "{PORA: Dzien dobry | Dzien dobry | Dobry wieczor}, {tu Krzysztof | Krzysztof z tej strony}. Planujecie uruchomic rezerwacje online na swojej stronie, czy zostajecie przy samym telefonie?",
-    "{PORA: Dzien dobry | Dzien dobry | Dobry wieczor}, {tu Krzysztof | Krzysztof z tej strony}. Zlozylem krotki przyklad strony z wlasnym kalendarzem pokoi pod Was - rzucicie okiem?",
-    "{PORA: Dzien dobry | Dzien dobry | Dobry wieczor}, {tu Krzysztof | Krzysztof z tej strony}. Zajmuje sie stronami z rezerwacja noclegow online. Gdybym podeslal przyklad pod Was, zerkniecie?",
-    "{PORA: Dzien dobry | Dzien dobry | Dobry wieczor}, {tu Krzysztof | Krzysztof z tej strony}. Czy mysleliscie o nowej stronie z prostym systemem rezerwacji dla gosci? Mam przyklad pod Was.",
-    "{PORA: Dzien dobry | Dzien dobry | Dobry wieczor}, {tu Krzysztof | Krzysztof z tej strony}. Przygotowalem wstepny projekt strony noclegowej z rezerwacjami pod Was - wyslac link do wgladu?",
-    "{PORA: Dzien dobry | Dzien dobry | Dobry wieczor}, {tu Krzysztof | Krzysztof z tej strony}. Chcecie zobaczyc, jak moglaby wygladac Wasza strona z rezerwacjami online? Mam gotowy przyklad pod Was.",
+_V10_SMS_VARIANTS = [
+    "{PORA: Dzien dobry | Dzien dobry | Dobry wieczor}, {tu Krzysztof | Krzysztof z tej strony}. Robie strony z kalendarzem rezerwacji dla noclegow. Zlozylem krotkie demo dla Was - podeslac link?",
+    "{PORA: Dzien dobry | Dzien dobry | Dobry wieczor}, {tu Krzysztof | Krzysztof z tej strony}. Zrobilem przykladowa strone z rezerwacjami online pod Was - wrzucic link do obejrzenia?",
+    "{PORA: Dzien dobry | Dzien dobry | Dobry wieczor}, {tu Krzysztof | Krzysztof z tej strony}. Pomagam miejscom noclegowym robic wlasne strony z rezerwacjami bez portali. Wyslac krotkie demo?",
+    "{PORA: Dzien dobry | Dzien dobry | Dobry wieczor}, {tu Krzysztof | Krzysztof z tej strony}. Tworze proste strony z wlasnym kalendarzem pokoi. Moge podeslac krotki przyklad albo oferte na maila?",
+    "{PORA: Dzien dobry | Dzien dobry | Dobry wieczor}, {tu Krzysztof | Krzysztof z tej strony}. Zajmuje sie stronami z rezerwacjami online dla noclegow. Mysleliscie o takim rozwiazaniu u siebie?",
+    "{PORA: Dzien dobry | Dzien dobry | Dobry wieczor}, {tu Krzysztof | Krzysztof z tej strony}. Przygotowalem wstepny projekt strony z kalendarzem noclegow pod Was - rzucicie okiem w wolnej chwili?",
+    "{PORA: Dzien dobry | Dzien dobry | Dobry wieczor}, {tu Krzysztof | Krzysztof z tej strony}. Skladam strony noclegowe z bezposrednia rezerwacja online. Moge Wam wyslac krotkie demo do sprawdzenia?",
+    "{PORA: Dzien dobry | Dzien dobry | Dobry wieczor}, {tu Krzysztof | Krzysztof z tej strony}. Mam gotowy przyklad nowej strony z kalendarzem rezerwacji pod Was - podeslac link na minutke?",
+    "{PORA: Dzien dobry | Dzien dobry | Dobry wieczor}, {tu Krzysztof | Krzysztof z tej strony}. Robie wlasne systemy rezerwacji na strony noclegowe, bez posrednikow. Czy to u Was aktualny temat?",
+    "{PORA: Dzien dobry | Dzien dobry | Dobry wieczor}, {tu Krzysztof | Krzysztof z tej strony}. Zlozylem probna wersje strony rezerwacyjnej pod Was. Podeslac link albo krotka oferte na maila?",
+    "{PORA: Dzien dobry | Dzien dobry | Dobry wieczor}, {tu Krzysztof | Krzysztof z tej strony}. Buduje proste strony z kalendarzem rezerwacji dla wlascicieli noclegow. Zerkniecie na krotkie demo?",
+    "{PORA: Dzien dobry | Dzien dobry | Dobry wieczor}, {tu Krzysztof | Krzysztof z tej strony}. Chcecie zobaczyc gotowy przyklad strony z wlasna rezerwacja pokoi pod Was? Moge od razu podeslac link.",
+    "{PORA: Dzien dobry | Dzien dobry | Dobry wieczor}, {tu Krzysztof | Krzysztof z tej strony}. Pomagam przejsc z samych telefonow i portali na wlasna strone z kalendarzem. Wyslac krotki przyklad?",
+    "{PORA: Dzien dobry | Dzien dobry | Dobry wieczor}, {tu Krzysztof | Krzysztof z tej strony}. Stworzylem krotkie demo strony noclegowej z rezerwacja online pod Was - moge Wam podeslac do wgladu?",
 ]
 
 DEFAULT_DAILY_TEMPLATES = {
     str(day_idx): "\n---\n".join(
-        _V9_SMS_VARIANTS[(day_idx + offset) % len(_V9_SMS_VARIANTS)]
-        for offset in range(len(_V9_SMS_VARIANTS))
+        _V10_SMS_VARIANTS[(day_idx + offset) % len(_V10_SMS_VARIANTS)]
+        for offset in range(len(_V10_SMS_VARIANTS))
     )
     for day_idx in range(7)
 }
@@ -228,9 +228,9 @@ def now_pl() -> datetime:
 # STAN APLIKACJI I BAZA WYSŁANYCH NUMERÓW
 # ──────────────────────────────────────────────
 DEFAULT_WA_TEMPLATES = [
-    "{PORA: Dzień dobry | Dzień dobry | Dobry wieczór}, tu Krzysztof. Robię strony z rezerwacjami online dla obiektów noclegowych. Zrobiłem przykładową wersję pod Was — mogę podesłać link do obejrzenia?",
-    "{PORA: Dzień dobry | Dzień dobry | Dobry wieczór}, Krzysztof z tej strony. Krótkie pytanie: goście mogą rezerwować pokoje bezpośrednio na Waszej stronie, czy przyjmujecie rezerwacje tylko telefonicznie?",
-    "{PORA: Dzień dobry | Dzień dobry | Dobry wieczór}, tu Krzysztof. Przygotowałem wstępny projekt strony noclegowej z kalendarzem rezerwacji pod Was — zerkniecie w wolnej chwili?",
+    "{PORA: Dzień dobry | Dzień dobry | Dobry wieczór}, tu Krzysztof. Robię strony z kalendarzem rezerwacji online dla noclegów. Złożyłem krótkie demo pod Was — mogę podesłać link do obejrzenia?",
+    "{PORA: Dzień dobry | Dzień dobry | Dobry wieczór}, Krzysztof z tej strony. Pomagam miejscom noclegowym uruchomić własną stronę z rezerwacjami bez portali — mogę wysłać krótki przykład albo ofertę na maila?",
+    "{PORA: Dzień dobry | Dzień dobry | Dobry wieczór}, tu Krzysztof. Przygotowałem wstępny projekt strony noclegowej z kalendarzem rezerwacji pod Was — rzucicie okiem w wolnej chwili?",
 ]
 
 state = {
@@ -433,7 +433,7 @@ def load_state():
                 state["templates_version"] = TEMPLATES_VERSION
                 if int(state.get("daily_limit_per_sim", 40) or 0) > 50:
                     state["daily_limit_per_sim"] = 40
-                _log("✨ Zaktualizowano szablony 7 dni do v9 (14 jednoznacznych wariantów 'pod Was', 1-segment GSM-7 ≤155 zn.).")
+                _log("✨ Zaktualizowano szablony 7 dni do v10 (14 naturalnych wariantów B2B bez dwuznaczności, 1-segment GSM-7 ≤155 zn.).")
                 save_state()
             else:
                 for day_idx in range(7):

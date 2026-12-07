@@ -917,15 +917,15 @@
             <div class="section-header">
                 <div class="section-title">
                     <span>📅 Skrypty SMS na 7 Dni Tygodnia (Samograj sam przełącza skrypt o północy zgodnie z dniem tygodnia)</span>
-                    <span style="font-size: 11px; background: rgba(166, 227, 161, 0.2); color: var(--accent-green); padding: 2px 8px; border-radius: 4px; font-weight: 700; margin-left: 6px;">v9 Jednoznaczne 1-Segment GSM-7</span>
+                    <span style="font-size: 11px; background: rgba(166, 227, 161, 0.2); color: var(--accent-green); padding: 2px 8px; border-radius: 4px; font-weight: 700; margin-left: 6px;">v10 Naturalne B2B 1-Segment GSM-7</span>
                 </div>
                 <div style="display: flex; gap: 6px; flex-wrap: wrap;">
                     <button class="btn btn-skip btn-sm" onclick="testCurrentDaySpintax()">🎲 Testuj wg obecnej godziny</button>
                     <button class="btn btn-secondary btn-sm" onclick="testCurrentDaySpintax(10)" title="Zobacz jak tekst wygląda rano o 10:00 (Dzień dobry)">☀️ Test Rano (10:00)</button>
                     <button class="btn btn-secondary btn-sm" onclick="testCurrentDaySpintax(15)" title="Zobacz jak tekst wygląda po południu o 15:00 (Dzień dobry)">🌤️ Test Popołudnie (15:00)</button>
                     <button class="btn btn-secondary btn-sm" onclick="testCurrentDaySpintax(20)" title="Zobacz jak tekst wygląda wieczorem o 20:00 (Dobry wieczór)">🌙 Test Wieczór (20:00)</button>
-                    <button class="btn btn-secondary btn-sm" onclick="restoreDayTemplates()" title="Przywraca domyślne szablony v9 dla wybranego dnia">🔄 Przywróć dzień</button>
-                    <button class="btn btn-secondary btn-sm" onclick="restoreAllTemplates()" title="Przywraca fabryczne szablony v9 dla wszystkich 7 dni">⚡ Przywróć wszystkie 7 dni (v9)</button>
+                    <button class="btn btn-secondary btn-sm" onclick="restoreDayTemplates()" title="Przywraca domyślne szablony v10 dla wybranego dnia">🔄 Przywróć dzień</button>
+                    <button class="btn btn-secondary btn-sm" onclick="restoreAllTemplates()" title="Przywraca fabryczne szablony v10 dla wszystkich 7 dni">⚡ Przywróć wszystkie 7 dni (v10)</button>
                 </div>
             </div>
 
@@ -1676,7 +1676,7 @@
         }
 
         async function restoreDayTemplates() {
-            if (!confirm(`Przywrócić domyślne szablony v9 na ${DAY_NAMES[selectedDayTab]}?`)) return;
+            if (!confirm(`Przywrócić domyślne szablony v10 na ${DAY_NAMES[selectedDayTab]}?`)) return;
             const res = await fetch('/api/restore_default_templates', {
                 method: 'POST',
                 headers: { 'Content-Type': 'application/json' },
@@ -1691,7 +1691,7 @@
         }
 
         async function restoreAllTemplates() {
-            if (!confirm("Przywrócić fabryczne szablony v9 (Jednoznaczne 1-Segment GSM-7) dla WSZYSTKICH 7 dni tygodnia?")) return;
+            if (!confirm("Przywrócić fabryczne szablony v10 (Naturalne B2B 1-Segment GSM-7) dla WSZYSTKICH 7 dni tygodnia?")) return;
             const res = await fetch('/api/restore_default_templates', {
                 method: 'POST',
                 headers: { 'Content-Type': 'application/json' },
@@ -1702,7 +1702,7 @@
                 dailyTemplatesCache = data.daily_templates;
                 dayTemplateEditor.value = dailyTemplatesCache[selectedDayTab] || '';
                 updateDayTemplateInfo();
-                alert("Pomyślnie przywrócono szablony v9 dla wszystkich 7 dni!");
+                alert("Pomyślnie przywrócono szablony v10 dla wszystkich 7 dni!");
             }
         }
 

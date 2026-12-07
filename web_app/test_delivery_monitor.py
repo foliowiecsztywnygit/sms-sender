@@ -301,8 +301,9 @@ def test_device_test_endpoint_reports_real_phone_failure_and_success(
         assert j_ok["delivery_state"] == "Sent"
 
 
-def test_v9_templates_strict_single_segment_gsm7(isolated_samograj) -> None:
+def test_v10_templates_strict_single_segment_gsm7(isolated_samograj) -> None:
     app = isolated_samograj
+    assert app.TEMPLATES_VERSION == 10
     dt_day = app.now_pl().replace(hour=12, minute=0)
     dt_eve = app.now_pl().replace(hour=20, minute=0)
 
@@ -318,11 +319,22 @@ def test_v9_templates_strict_single_segment_gsm7(isolated_samograj) -> None:
                     seg = app.count_sms_segments(final)
                     assert seg["encoding"] == "GSM-7", f"Day {day_key} non-GSM7: {final}"
                     assert seg["segments"] == 1, f"Day {day_key} >1 seg ({seg}): {final}"
+                    assert seg["chars"] <= 155, f"Day {day_key} >155 chars ({seg['chars']}): {final}"
                     assert seg["chars"] <= 160
                     low = final.lower()
+                    assert "brosystem" not in low
+                    assert "bro system" not in low
+                    assert "telefoniczn" not in low
+                    assert "czy tylko telefon" not in low
                     assert "blik" not in low
                     assert "prowizj" not in low
                     assert "podglad rezerwacji" not in low
+
+    for wa_tpl in app.DEFAULT_WA_TEMPLATES:
+        low_wa = wa_tpl.lower()
+        assert "telefoniczn" not in low_wa
+        assert "brosystem" not in low_wa
+        assert "bro system" not in low_wa
 
 
 def test_canary_shadow_ban_hard_fail_and_auto_discovery(
