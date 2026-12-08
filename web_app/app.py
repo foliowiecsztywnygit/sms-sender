@@ -48,7 +48,7 @@ MAX_REQUEUE_PER_PHONE = 2
 
 CANARY_DEFAULT_INTERVAL_SMS = 20
 CANARY_DEFAULT_TIMEOUT_SEC = 75.0
-SIM_WARMUP_RAMP = (10, 20, 30)
+SIM_WARMUP_RAMP = (40,)
 EVOLUTION_API_URL = os.environ.get("EVOLUTION_API_URL", "https://wa-evo-bro.51.68.130.22.sslip.io").rstrip("/")
 EVOLUTION_API_KEY = os.environ.get("EVOLUTION_API_KEY", "bro-wa-evo-2026-x9k4m2p7")
 CANARY_SECRET = os.environ.get("CANARY_SECRET", "bro-canary-2026")
@@ -1136,8 +1136,8 @@ def apply_obfuscation(text: str, *, strict_gsm7: bool | None = None) -> str:
 # ──────────────────────────────────────────────
 def get_effective_sim_daily_limit(sim_key: str) -> tuple[int, int]:
     """
-    Zwraca (efektywny_limit_dzienny, dzien_rozgrzewki_1_do_3_lub_0).
-    Nowa/wymieniona karta SIM ma automatyczną rozgrzewkę: 10 -> 20 -> 30 -> pełny limit.
+    Zwraca (efektywny_limit_dzienny, dzien_rozgrzewki_1_do_1_lub_0).
+    Nowa/wymieniona karta SIM ma 1-dniową rozgrzewkę: 40 SMS dziś -> pełny limit od jutra.
     """
     base_limit = int(state.get("daily_limit_per_sim", 0) or 0)
     sh = (state.get("sim_health") or {}).get(sim_key) or {}
@@ -3027,7 +3027,7 @@ async def api_sim_mark_replacement(request: Request):
 
 @app.post("/api/sim/replaced")
 async def api_sim_replaced(request: Request):
-    """Potwierdza włożenie nowej karty SIM: czyści historię awarii i opcjonalnie uruchamia 3-dniową rozgrzewkę."""
+    """Potwierdza włożenie nowej karty SIM: czyści historię awarii i opcjonalnie uruchamia 1-dniową rozgrzewkę (40 SMS dziś)."""
     data = await request.json()
     dev_id = int(data.get("device_id", 0))
     slot = int(data.get("slot", 1))
@@ -3084,7 +3084,7 @@ async def api_sim_replaced(request: Request):
 
         save_state()
 
-    warmup_note = " + start 3-dniowej rozgrzewki (10→20→30 SMS)" if start_warmup else ""
+    warmup_note = " + start 1-dniowej rozgrzewki (40 SMS dziś)" if start_warmup else ""
     _log(f"✅ Wymieniono kartę {sim_label} (wymiana #{entry['replaced_count']}){warmup_note}.")
     eff_limit, w_day = get_effective_sim_daily_limit(sim_key)
     return {

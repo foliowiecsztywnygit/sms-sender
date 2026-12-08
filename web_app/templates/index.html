@@ -1380,7 +1380,7 @@
                     }
 
                     const warmupBadge = warmupDay > 0
-                        ? `<span style="font-size: 10.5px; color: var(--accent-yellow); font-weight: 700;">🔥 Rozgrzewka D${warmupDay}/3 (limit ${effLim}/dzień)</span>`
+                        ? `<span style="font-size: 10.5px; color: var(--accent-yellow); font-weight: 700;">🔥 Rozgrzewka D${warmupDay}/1 (limit ${effLim}/dzień)</span>`
                         : '';
 
                     const replActionBtn = needsRepl
@@ -1486,7 +1486,7 @@
         }
 
         async function markSimReplaced(deviceId, slot) {
-            const newPhone = prompt(`Włożyłeś nową kartę do Tel ${deviceId} – SIM ${slot}?\nWpisz nowy numer telefonu (opcjonalnie, można zostawić puste) i kliknij OK.\nSystem wyzeruje błędy i włączy bezpieczną 3-dniową rozgrzewkę (10 -> 20 -> 30 -> pełny limit):`, '');
+            const newPhone = prompt(`Włożyłeś nową kartę do Tel ${deviceId} – SIM ${slot}?\nWpisz nowy numer telefonu (opcjonalnie, można zostawić puste) i kliknij OK.\nSystem wyzeruje błędy i włączy 1-dniową rozgrzewkę (40 SMS dziś -> pełny limit od jutra):`, '');
             if (newPhone === null) return;
             const res = await fetch('/api/sim/replaced', {
                 method: 'POST',
