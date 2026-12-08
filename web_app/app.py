@@ -42,7 +42,11 @@ SMSGATE_BASE_URL = API_URL.rsplit("/messages", 1)[0]
 
 DELIVERY_POLL_INTERVAL_SEC = 6.0
 DELIVERY_MIN_AGE_SEC = 6.0
-DELIVERY_TIMEOUT_SEC = 300.0
+DELIVERY_TIMEOUT_SEC = 180.0
+SMSGATE_MESSAGE_TTL_SEC = 240
+MAX_PENDING_PER_DEVICE = 2
+PENDING_STALE_GUARD_SEC = 30.0
+DEVICE_OFFLINE_SKIP_MAX_AGE_SEC = 600.0
 DEVICE_HEALTH_INTERVAL_SEC = 180.0
 MAX_REQUEUE_PER_PHONE = 2
 
@@ -1208,6 +1212,52 @@ def get_interleaved_sims(devices: list[dict], check_daily_limit: bool = True) ->
     return available, False
 
 
+def filter_responsive_sims(sims: list[dict], now_ts: float | None = None) -> tuple[list[dict], list[str]]:
+    """
+    Odfiltrowuje karty z telefonów offline lub z zatkaną kolejką nieodebranych SMS w SMSGate,
+    żeby kolejne leady nie utknęły na martwym telefonie. Zwraca (sprawne_sim, powody_pominięcia).
+    Wywoływać pod state_lock (lub jednowątkowo w testach).
+    """
+    now_val = float(now_ts if now_ts is not None else time.time())
+    dh = state.get("device_health") or {}
+    pending = state.get("pending_deliveries") or []
+
+    stale_counts: dict[int, int] = {}
+    for item in pending:
+        if not isinstance(item, dict):
+            continue
+        age = now_val - float(item.get("queued_at") or now_val)
+        if age >= PENDING_STALE_GUARD_SEC:
+            did_item = int(item.get("device_id") or 0)
+            stale_counts[did_item] = stale_counts.get(did_item, 0) + 1
+
+    responsive: list[dict] = []
+    skip_reasons: list[str] = []
+    seen_skipped_devs: set[int] = set()
+
+    for sim in sims:
+        did = int(sim["device_id"])
+        d_info = dh.get(did) or dh.get(str(did))
+        if isinstance(d_info, dict) and d_info.get("online") is False:
+            checked_at = float(d_info.get("checked_at") or 0.0)
+            if checked_at > 0 and (now_val - checked_at) <= DEVICE_OFFLINE_SKIP_MAX_AGE_SEC:
+                if did not in seen_skipped_devs:
+                    skip_reasons.append(f"Tel {did} offline")
+                    seen_skipped_devs.add(did)
+                continue
+
+        stale_n = stale_counts.get(did, 0)
+        if stale_n >= MAX_PENDING_PER_DEVICE:
+            if did not in seen_skipped_devs:
+                skip_reasons.append(f"Tel {did} ma {stale_n} nieodebranych SMS w SMSGate")
+                seen_skipped_devs.add(did)
+            continue
+
+        responsive.append(sim)
+
+    return responsive, skip_reasons
+
+
 def parse_hhmm(val: str, default_mins: int) -> int:
     try:
         parts = val.strip().split(":")
@@ -1275,6 +1325,7 @@ def send_sms_request(
         "phoneNumbers": [phone],
         "simNumber": sim_info["slot"],
         "withDeliveryReport": True,
+        "ttl": int(SMSGATE_MESSAGE_TTL_SEC),
     }
     try:
         resp = requests.post(
@@ -1467,9 +1518,11 @@ def _handle_confirmed_delivery_result(
             entry["auto_disabled_at"] = now_pl().strftime("%H:%M:%S")
             auto_paused_reason = f"{entry['consecutive_failures']} błędów z rzędu ({clean_err})"
             entry["auto_disabled_reason"] = auto_paused_reason
-            entry["needs_replacement"] = True
-            entry["replacement_reason"] = auto_paused_reason
-            entry["replacement_marked_at"] = now_pl().strftime("%d.%m %H:%M")
+            # Oznacz do wymiany SIM wyłącznie przy błędach operatora/SIM, nie przy offline/timeout telefonu
+            if final_state == "Failed":
+                entry["needs_replacement"] = True
+                entry["replacement_reason"] = auto_paused_reason
+                entry["replacement_marked_at"] = now_pl().strftime("%d.%m %H:%M")
 
         save_state()
 
@@ -1477,9 +1530,38 @@ def _handle_confirmed_delivery_result(
         save_sent_numbers()
 
     req_note = " ♻️ Wrócono numer na koniec kolejki." if requeued else ""
-    _log(f"❌ Telefon odrzucił SMS do {phone} ({sim_label}): {clean_err}.{req_note}")
+    if final_state in ("Timeout", "Cancelled"):
+        _log(f"⏳ Anulowano w SMSGate nieodebrany SMS do {phone} ({sim_label}): {clean_err}.{req_note}")
+    else:
+        _log(f"❌ Telefon odrzucił SMS do {phone} ({sim_label}): {clean_err}.{req_note}")
     if auto_paused_reason:
         _log(f"🚨 AUTO-PAUZA KARTY {sim_label}! {auto_paused_reason} — karta została automatycznie wyłączona.")
+
+
+def _cancel_smsgate_message(msg_id: str, auth: tuple[str, str], timeout: float = 8.0) -> str:
+    """
+    Anuluje oczekujący SMS w bramce SMSGate (`DELETE /messages/{id}`).
+    Zwraca:
+      - "cancelled" przy HTTP 200/202/204 lub 404 (już usunięty/wygasły),
+      - "already_processed" przy HTTP 409 (telefon już pobrał/wysyła — NIE cofać do kolejki!),
+      - "error" przy innym kodzie lub błędzie sieci.
+    """
+    clean_id = str(msg_id or "").strip()
+    if not clean_id or not auth or not auth[0]:
+        return "error"
+    try:
+        resp = requests.delete(
+            f"{API_URL}/{clean_id}",
+            auth=HTTPBasicAuth(auth[0], auth[1]),
+            timeout=timeout,
+        )
+        if resp.status_code in (200, 202, 204, 404):
+            return "cancelled"
+        if resp.status_code == 409:
+            return "already_processed"
+        return "error"
+    except Exception:
+        return "error"
 
 
 def process_pending_deliveries_once(now_ts: float | None = None, timeout: float = 8.0) -> dict:
@@ -1488,12 +1570,20 @@ def process_pending_deliveries_once(now_ts: float | None = None, timeout: float 
         snapshot = list(state.get("pending_deliveries") or [])
 
     if not snapshot:
-        return {"checked": 0, "confirmed_ok": 0, "confirmed_failed": 0, "timed_out": 0, "remaining": 0}
+        return {
+            "checked": 0,
+            "confirmed_ok": 0,
+            "confirmed_failed": 0,
+            "timed_out": 0,
+            "cancelled_in_smsgate": 0,
+            "remaining": 0,
+        }
 
     checked = 0
     confirmed_ok = 0
     confirmed_failed = 0
     timed_out = 0
+    cancelled_in_smsgate = 0
     resolved_ids: set[str] = set()
 
     for item in snapshot:
@@ -1537,16 +1627,34 @@ def process_pending_deliveries_once(now_ts: float | None = None, timeout: float 
                 _handle_confirmed_delivery_result(item, "Failed", err, now_ts=now_val)
                 resolved_ids.add(msg_id)
                 confirmed_failed += 1
+            elif mstate in ("Cancelled", "Cancelling"):
+                _handle_confirmed_delivery_result(item, "Cancelled", "Anulowano w kolejce SMSGate", now_ts=now_val)
+                resolved_ids.add(msg_id)
+                cancelled_in_smsgate += 1
             elif age >= DELIVERY_TIMEOUT_SEC:
                 if mstate == "Pending":
-                    _handle_confirmed_delivery_result(
-                        item,
-                        "Timeout",
-                        f"Telefon nie pobrał SMS przez {int(DELIVERY_TIMEOUT_SEC)}s",
-                        now_ts=now_val,
-                    )
-                    timed_out += 1
-                resolved_ids.add(msg_id)
+                    cancel_res = _cancel_smsgate_message(msg_id, auth, timeout=timeout)
+                    if cancel_res == "already_processed":
+                        _log(
+                            f"ℹ️ Telefon ({item.get('sim_label') or item.get('device_id')}) już pobrał SMS {msg_id} "
+                            "(HTTP 409) — nie cofam do kolejki, aby uniknąć duplikatu."
+                        )
+                        if age >= DELIVERY_TIMEOUT_SEC * 2:
+                            resolved_ids.add(msg_id)
+                    elif cancel_res == "cancelled" or age >= float(SMSGATE_MESSAGE_TTL_SEC) + 30.0:
+                        _handle_confirmed_delivery_result(
+                            item,
+                            "Timeout",
+                            f"Telefon nie pobrał SMS przez {int(DELIVERY_TIMEOUT_SEC)}s (anulowano w SMSGate)",
+                            now_ts=now_val,
+                        )
+                        resolved_ids.add(msg_id)
+                        timed_out += 1
+                        if cancel_res == "cancelled":
+                            cancelled_in_smsgate += 1
+                    # W razie przejściowego błędu DELETE przed wygaśnięciem TTL zostawiamy w pending_deliveries do ponowienia.
+                else:
+                    resolved_ids.add(msg_id)
         except Exception:
             if age >= DELIVERY_TIMEOUT_SEC * 2:
                 resolved_ids.add(msg_id)
@@ -1565,6 +1673,7 @@ def process_pending_deliveries_once(now_ts: float | None = None, timeout: float 
         "confirmed_ok": confirmed_ok,
         "confirmed_failed": confirmed_failed,
         "timed_out": timed_out,
+        "cancelled_in_smsgate": cancelled_in_smsgate,
         "remaining": remaining,
     }
 
@@ -1588,14 +1697,21 @@ def _normalize_carrier_hint(raw_carrier: str) -> str:
 def check_all_devices_health(timeout: float = 8.0) -> dict:
     with state_lock:
         devs = list(state.get("devices") or [])
+        tracked_pending_ids = {
+            str(it.get("msg_id") or "").strip()
+            for it in (state.get("pending_deliveries") or [])
+            if isinstance(it, dict) and str(it.get("msg_id") or "").strip()
+        }
 
     today_str = now_pl().strftime("%Y-%m-%d")
     now_ts = time.time()
     result: dict[str, dict] = {}
     hints_collected: dict[str, dict] = {}
+    swept_requeue: list[tuple[str, str, str]] = []
 
     for dev in devs:
         did = str(dev.get("id"))
+        dev_name = str(dev.get("name") or f"Tel {did}")
         user = str(dev.get("username") or "").strip()
         pwd = str(dev.get("password") or "").strip()
         if not user or not pwd:
@@ -1607,6 +1723,7 @@ def check_all_devices_health(timeout: float = 8.0) -> dict:
         recent_sent = 0
         recent_failed = 0
         last_error = ""
+        orphaned_pending: list[tuple[str, list]] = []
 
         try:
             r_dev = requests.get(
@@ -1656,9 +1773,18 @@ def check_all_devices_health(timeout: float = 8.0) -> dict:
                         if not isinstance(m, dict):
                             continue
                         pend = str((m.get("states") or {}).get("Pending") or m.get("createdAt") or "")
+                        st = str(m.get("state") or "")
+                        mid = str(m.get("id") or "").strip()
+                        if st == "Pending" and mid and mid not in tracked_pending_ids and pend:
+                            try:
+                                dt_pend = datetime.fromisoformat(pend.replace("Z", "+00:00"))
+                                now_pend_ref = datetime.now(dt_pend.tzinfo) if dt_pend.tzinfo else datetime.now()
+                                if (now_pend_ref - dt_pend).total_seconds() >= DELIVERY_TIMEOUT_SEC:
+                                    orphaned_pending.append((mid, m.get("recipients") or []))
+                            except ValueError:
+                                pass
                         if not pend.startswith(today_str):
                             continue
-                        st = str(m.get("state") or "")
                         if st in ("Sent", "Delivered"):
                             recent_sent += 1
                         elif st == "Failed":
@@ -1667,6 +1793,12 @@ def check_all_devices_health(timeout: float = 8.0) -> dict:
                                 last_error = _extract_smsgate_error(m)
         except Exception:
             pass
+
+        for omid, recips in orphaned_pending:
+            if _cancel_smsgate_message(omid, (user, pwd), timeout=timeout) == "cancelled":
+                for rec in recips:
+                    if isinstance(rec, dict) and rec.get("phoneNumber"):
+                        swept_requeue.append((dev_name, omid, str(rec["phoneNumber"])))
 
         tot = recent_sent + recent_failed
         fail_pct = round((recent_failed * 100.0 / tot), 1) if tot > 0 else 0.0
@@ -1681,13 +1813,31 @@ def check_all_devices_health(timeout: float = 8.0) -> dict:
             "checked_at": now_ts,
         }
 
+    need_save_sent = False
+    requeued_logs: list[str] = []
     with state_lock:
         state["device_health"] = result
         if hints_collected:
             existing_hints = state.setdefault("sim_smsgate_hints", {})
             if isinstance(existing_hints, dict):
                 existing_hints.update(hints_collected)
+        for dev_name, omid, r_phone in swept_requeue:
+            norm_r = normalize_blacklist_phone(r_phone) or r_phone.strip()
+            was_sent = (r_phone in sent_numbers_set) or (norm_r in sent_numbers_set)
+            if was_sent:
+                state["sent_today_total"] = max(0, int(state.get("sent_today_total", 0) or 0) - 1)
+                need_save_sent = True
+            req_ok = _requeue_failed_lead_locked(r_phone, r_phone)
+            if was_sent:
+                need_save_sent = True
+            suffix = " ♻️ Cofnięto numer do kolejki." if req_ok else ""
+            requeued_logs.append(f"🧹 Anulowano zaległy SMS {omid} w SMSGate ({dev_name}) do {r_phone}.{suffix}")
         save_state()
+
+    if need_save_sent:
+        save_sent_numbers()
+    for log_msg in requeued_logs:
+        _log(log_msg)
 
     return result
 
@@ -2025,6 +2175,10 @@ def process_pending_canaries_once(now_ts: float | None = None, timeout: float = 
 
         if age >= timeout_sec:
             api_st = str(item.get("api_state") or "Pending")
+            if api_st == "Pending" and msg_id and not msg_id.startswith("local-"):
+                auth_can = _find_device_auth(int(item.get("device_id") or 0))
+                if auth_can and auth_can[0]:
+                    _cancel_smsgate_message(msg_id, auth_can, timeout=timeout)
             item["status"] = "SHADOW_BANNED"
             item["checked_at"] = now_val
             item["checked_at_str"] = now_pl().strftime("%H:%M:%S")
@@ -2377,6 +2531,26 @@ def worker_loop():
         # 3. Sprawdź aktywne karty SIM i limity dzienne (na żywo w każdej iteracji!)
         with state_lock:
             active_sims, all_hit_daily_limit = get_interleaved_sims(state["devices"], check_daily_limit=True)
+            skip_reasons: list[str] = []
+            responsive_sims = active_sims
+            if active_sims:
+                responsive_sims, skip_reasons = filter_responsive_sims(active_sims)
+
+        if active_sims and not responsive_sims:
+            detail_reasons = "; ".join(skip_reasons[:3])
+            with state_lock:
+                state["worker_phase"] = "WAITING_OFFLINE_PHONES"
+                state["worker_phase_detail"] = (
+                    f"⏳ Włączone telefony są offline lub mają nieodebrane SMS w SMSGate ({detail_reasons or 'czekam'})..."
+                )
+                state["next_send_at"] = 0.0
+            if last_phase_logged != "WAITING_OFFLINE_PHONES":
+                _log(f"⏳ Wstrzymano tymczasowo wysyłkę — {detail_reasons or 'telefony offline / kolejka SMSGate'}.")
+                last_phase_logged = "WAITING_OFFLINE_PHONES"
+            time.sleep(3.0)
+            continue
+
+        active_sims = responsive_sims
 
         if not active_sims:
             if all_hit_daily_limit:

@@ -80,13 +80,17 @@ def isolated_samograj(tmp_path: Path, monkeypatch: pytest.MonkeyPatch):
 
 
 def test_send_sms_request_returns_msg_id(isolated_samograj, monkeypatch: pytest.MonkeyPatch) -> None:
+    captured: dict = {}
+
     def fake_post(url: str, json=None, auth=None, timeout=None):
+        captured["json"] = json
         return FakeResponse(202, {"id": "msg-abc-123", "state": "Pending"})
 
     monkeypatch.setattr(isolated_samograj.requests, "post", fake_post)
     sim = {"device_id": 1, "slot": 1, "username": "MYVTZQ", "password": "pw", "label": "Tel 1 – SIM 1"}
     ok, skip_wait, detail, msg_id = isolated_samograj.send_sms_request("+48601111222", "Cześć", sim)
     assert (ok, skip_wait, detail, msg_id) == (True, False, "OK", "msg-abc-123")
+    assert captured["json"]["ttl"] == isolated_samograj.SMSGATE_MESSAGE_TTL_SEC
 
 
 def test_delivery_monitor_sent_failed_requeue_and_auto_pause(
@@ -121,7 +125,17 @@ def test_delivery_monitor_sent_failed_requeue_and_auto_pause(
             return FakeResponse(200, mock_messages[msg_id])
         return FakeResponse(404, {"message": "not found"})
 
+    deleted_ids: list[str] = []
+
+    def fake_delete(url: str, auth=None, timeout=None):
+        msg_id = url.rsplit("/", 1)[-1]
+        deleted_ids.append(msg_id)
+        if msg_id in mock_messages:
+            return FakeResponse(200, {"id": msg_id, "state": "Cancelling"})
+        return FakeResponse(404, {"message": "not found"})
+
     monkeypatch.setattr(app.requests, "get", fake_get)
+    monkeypatch.setattr(app.requests, "delete", fake_delete)
 
     now_ts = time.time()
     # 1. Potwierdzenie Sent resetuje consecutive_failures i zlicza sent_ok_today
@@ -237,6 +251,8 @@ def test_delivery_monitor_sent_failed_requeue_and_auto_pause(
     mock_messages["m-stale-proc"] = {"id": "m-stale-proc", "state": "Processed"}
     res3 = app.process_pending_deliveries_once(now_ts=now_ts)
     assert res3["timed_out"] == 1
+    assert res3["cancelled_in_smsgate"] == 1
+    assert "m-stale-pend" in deleted_ids
     assert res3["remaining"] == 0
     assert "+48600300001" in app.state["csv_queue"]
     assert "+48600300002" not in app.state["csv_queue"]
@@ -366,6 +382,11 @@ def test_canary_shadow_ban_hard_fail_and_auto_discovery(
 
     monkeypatch.setattr(app.requests, "post", fake_post)
     monkeypatch.setattr(app.requests, "get", fake_get)
+    monkeypatch.setattr(
+        app.requests,
+        "delete",
+        lambda url, auth=None, timeout=None: FakeResponse(200, {"id": url.rsplit("/", 1)[-1], "state": "Cancelling"}),
+    )
 
     # 1. Wyślij kanarka z Tel 2 SIM 1 -> dotrze fizycznie przez /api/canary/inbound -> VERIFIED_OK + auto-discovery numeru
     res1 = app.send_canary_for_sim(2, 1)
@@ -485,3 +506,145 @@ def test_sim_replacement_marking_and_1day_warmup(isolated_samograj) -> None:
         assert st["sims_needing_replacement_count"] == 0
         assert st["effective_sim_limits"]["2_1"] == 80
         assert st["sim_warmup_days"]["2_1"] == 0
+
+
+def test_timeout_cancel_409_no_requeue_offline_filter_and_orphan_sweep(
+    isolated_samograj,
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    from datetime import timedelta
+
+    app = isolated_samograj
+    now_ts = time.time()
+    app.state["sim_fail_threshold"] = 2
+    app.state["sent_today_total"] = 5
+    app.state["sent_today_per_sim"] = {"1_1": 3}
+
+    # 1. Timeout + auto-pause NIE oznacza karty do wymiany SIM (needs_replacement=False)
+    app.state["csv_queue"] = ""
+    app.sent_numbers_set.update({"+48600400001", "+48600400002", "+48600400003", "+48600400004"})
+    app.state["pending_deliveries"] = [
+        {
+            "msg_id": "m-to-1",
+            "device_id": 1,
+            "slot": 1,
+            "sim_key": "1_1",
+            "sim_label": "Tel 1 – SIM 1",
+            "phone": "+48600400001",
+            "raw_line": "Obiekt TO1,Sopot,+48600400001",
+            "queued_at": now_ts - 250.0,
+        },
+        {
+            "msg_id": "m-to-2",
+            "device_id": 1,
+            "slot": 1,
+            "sim_key": "1_1",
+            "sim_label": "Tel 1 – SIM 1",
+            "phone": "+48600400002",
+            "raw_line": "Obiekt TO2,Sopot,+48600400002",
+            "queued_at": now_ts - 250.0,
+        },
+        {
+            "msg_id": "m-409",
+            "device_id": 2,
+            "slot": 1,
+            "sim_key": "2_1",
+            "sim_label": "Tel 2 – SIM 1",
+            "phone": "+48600400003",
+            "raw_line": "Obiekt 409,Gdynia,+48600400003",
+            "queued_at": now_ts - 250.0,
+        },
+        {
+            "msg_id": "m-cancelled",
+            "device_id": 2,
+            "slot": 2,
+            "sim_key": "2_2",
+            "sim_label": "Tel 2 – SIM 2",
+            "phone": "+48600400004",
+            "raw_line": "Obiekt Canc,Hel,+48600400004",
+            "queued_at": now_ts - 40.0,
+        },
+    ]
+
+    mock_msgs = {
+        "m-to-1": {"id": "m-to-1", "state": "Pending"},
+        "m-to-2": {"id": "m-to-2", "state": "Pending"},
+        "m-409": {"id": "m-409", "state": "Pending"},
+        "m-cancelled": {"id": "m-cancelled", "state": "Cancelled"},
+    }
+    delete_calls: list[str] = []
+
+    def fake_get(url: str, params=None, auth=None, timeout=None):
+        if url.endswith("/device"):
+            return FakeResponse(200, [{"name": "DevMock", "lastSeen": "2026-12-08T10:00:00Z", "simCards": []}])
+        if url.endswith("/messages"):
+            stale_iso = (app.now_pl() - timedelta(seconds=300)).isoformat()
+            return FakeResponse(
+                200,
+                [
+                    {
+                        "id": "m-orphan-1",
+                        "state": "Pending",
+                        "states": {"Pending": stale_iso},
+                        "recipients": [{"phoneNumber": "+48600500999"}],
+                    }
+                ],
+            )
+        mid = url.rsplit("/", 1)[-1]
+        if mid in mock_msgs:
+            return FakeResponse(200, mock_msgs[mid])
+        return FakeResponse(404, {})
+
+    def fake_delete(url: str, auth=None, timeout=None):
+        mid = url.rsplit("/", 1)[-1]
+        delete_calls.append(mid)
+        if mid == "m-409":
+            return FakeResponse(409, {"message": "already processed"})
+        return FakeResponse(200, {"id": mid, "state": "Cancelling"})
+
+    monkeypatch.setattr(app.requests, "get", fake_get)
+    monkeypatch.setattr(app.requests, "delete", fake_delete)
+
+    res = app.process_pending_deliveries_once(now_ts=now_ts)
+    assert res["timed_out"] == 2
+    assert res["cancelled_in_smsgate"] == 3  # m-to-1, m-to-2, m-cancelled
+    assert "m-409" in delete_calls
+    # 409 zostaje w pending_deliveries (do czasu Sent/Failed lub 2x timeout) i NIE wraca do csv_queue!
+    assert res["remaining"] == 1
+    assert app.state["pending_deliveries"][0]["msg_id"] == "m-409"
+    assert "+48600400001" in app.state["csv_queue"]
+    assert "+48600400002" in app.state["csv_queue"]
+    assert "+48600400004" in app.state["csv_queue"]
+    assert "+48600400003" not in app.state["csv_queue"]
+    assert app.state["sim_health"]["1_1"]["auto_disabled"] is True
+    assert bool(app.state["sim_health"]["1_1"].get("needs_replacement")) is False
+
+    # 2. filter_responsive_sims: pomija telefon offline ORAZ telefon z >=2 wiszącymi pending_deliveries
+    app.state["devices"][0]["sims"][0]["enabled"] = True  # włącz z powrotem 1_1
+    app.state["device_health"] = {
+        "1": {"online": False, "checked_at": now_ts - 30.0},
+        "2": {"online": True, "checked_at": now_ts - 30.0},
+    }
+    app.state["pending_deliveries"] = [
+        {"msg_id": "p1", "device_id": 2, "queued_at": now_ts - 45.0},
+        {"msg_id": "p2", "device_id": 2, "queued_at": now_ts - 50.0},
+    ]
+    all_sims, _ = app.get_interleaved_sims(app.state["devices"], check_daily_limit=False)
+    resp_sims, skip_reasons = app.filter_responsive_sims(all_sims, now_ts=now_ts)
+    assert resp_sims == []
+    assert any("Tel 1 offline" in r for r in skip_reasons)
+    assert any("Tel 2 ma 2 nieodebranych SMS" in r for r in skip_reasons)
+
+    # Gdy Tel 2 zejdzie poniżej 2 zaległych pendingów -> pozostaje dostępny mimo że Tel 1 jest offline
+    app.state["pending_deliveries"] = [{"msg_id": "p1", "device_id": 2, "queued_at": now_ts - 45.0}]
+    resp_sims2, _ = app.filter_responsive_sims(all_sims, now_ts=now_ts)
+    assert all(s["device_id"] == 2 for s in resp_sims2)
+    assert len(resp_sims2) > 0
+
+    # 3. check_all_devices_health sprząta osierocony stary Pending w SMSGate i cofa numer do kolejki
+    app.state["csv_queue"] = ""
+    app.sent_numbers_set.add("+48600500999")
+    app.check_all_devices_health()
+    assert "m-orphan-1" in delete_calls
+    assert "+48600500999" in app.state["csv_queue"]
+    assert "+48600500999" not in app.sent_numbers_set
