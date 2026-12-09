@@ -46,9 +46,11 @@ DELIVERY_TIMEOUT_SEC = 180.0
 SMSGATE_MESSAGE_TTL_SEC = 240
 MAX_PENDING_PER_DEVICE = 2
 PENDING_STALE_GUARD_SEC = 30.0
-DEVICE_OFFLINE_SKIP_MAX_AGE_SEC = 600.0
+DEVICE_TIMEOUT_COOLDOWN_SEC = 600.0
 DEVICE_HEALTH_INTERVAL_SEC = 180.0
 MAX_REQUEUE_PER_PHONE = 2
+
+device_timeout_cooldown_until: dict[int, float] = {}
 
 CANARY_DEFAULT_INTERVAL_SMS = 20
 CANARY_DEFAULT_TIMEOUT_SEC = 75.0
@@ -1214,12 +1216,11 @@ def get_interleaved_sims(devices: list[dict], check_daily_limit: bool = True) ->
 
 def filter_responsive_sims(sims: list[dict], now_ts: float | None = None) -> tuple[list[dict], list[str]]:
     """
-    Odfiltrowuje karty z telefonów offline lub z zatkaną kolejką nieodebranych SMS w SMSGate,
-    żeby kolejne leady nie utknęły na martwym telefonie. Zwraca (sprawne_sim, powody_pominięcia).
+    Odfiltrowuje karty z telefonów w 10-min przerwie po realnym timeoucie SMSGate lub z zatkaną
+    kolejką nieodebranych SMS, żeby nie blokować bezczynnych telefonów na stałe (brak deadlocka przy stale lastSeen).
     Wywoływać pod state_lock (lub jednowątkowo w testach).
     """
     now_val = float(now_ts if now_ts is not None else time.time())
-    dh = state.get("device_health") or {}
     pending = state.get("pending_deliveries") or []
 
     stale_counts: dict[int, int] = {}
@@ -1237,14 +1238,13 @@ def filter_responsive_sims(sims: list[dict], now_ts: float | None = None) -> tup
 
     for sim in sims:
         did = int(sim["device_id"])
-        d_info = dh.get(did) or dh.get(str(did))
-        if isinstance(d_info, dict) and d_info.get("online") is False:
-            checked_at = float(d_info.get("checked_at") or 0.0)
-            if checked_at > 0 and (now_val - checked_at) <= DEVICE_OFFLINE_SKIP_MAX_AGE_SEC:
-                if did not in seen_skipped_devs:
-                    skip_reasons.append(f"Tel {did} offline")
-                    seen_skipped_devs.add(did)
-                continue
+        cooldown_until = float(device_timeout_cooldown_until.get(did, 0.0) or 0.0)
+        if cooldown_until > now_val:
+            if did not in seen_skipped_devs:
+                rem_sec = int(max(1.0, cooldown_until - now_val))
+                skip_reasons.append(f"Tel {did} w 10-min przerwie po timeoucie ({rem_sec}s)")
+                seen_skipped_devs.add(did)
+            continue
 
         stale_n = stale_counts.get(did, 0)
         if stale_n >= MAX_PENDING_PER_DEVICE:
@@ -1482,6 +1482,7 @@ def _handle_confirmed_delivery_result(
         entry["last_checked_at"] = now_val
 
         if final_state in ("Sent", "Delivered"):
+            device_timeout_cooldown_until.pop(device_id, None)
             entry["consecutive_failures"] = 0
             entry["sent_ok_today"] = int(entry.get("sent_ok_today", 0) or 0) + 1
             entry["last_error"] = ""
@@ -1489,6 +1490,9 @@ def _handle_confirmed_delivery_result(
             entry["auto_disabled_reason"] = ""
             save_state()
             return
+
+        if final_state == "Timeout" and device_id > 0:
+            device_timeout_cooldown_until[device_id] = now_val + DEVICE_TIMEOUT_COOLDOWN_SEC
 
         # Failed lub Timeout po stronie telefonu/operatora
         clean_err = (err_msg or final_state).strip() or "Failed"
@@ -1741,7 +1745,10 @@ def check_all_devices_health(timeout: float = 8.0) -> dict:
                         try:
                             dt_ls = datetime.fromisoformat(raw_ls.replace("Z", "+00:00"))
                             now_ref = datetime.now(dt_ls.tzinfo) if dt_ls.tzinfo else datetime.now()
-                            online = (now_ref - dt_ls).total_seconds() <= 600.0
+                            seen_ago = (now_ref - dt_ls).total_seconds()
+                            online = seen_ago <= 600.0
+                            if online and seen_ago <= 180.0:
+                                device_timeout_cooldown_until.pop(int(did), None)
                             dt_pl = dt_ls.astimezone(PL_TZ) if (dt_ls.tzinfo and PL_TZ) else dt_ls
                             last_seen_disp = dt_pl.strftime("%d.%m %H:%M")
                         except ValueError:
@@ -2541,11 +2548,11 @@ def worker_loop():
             with state_lock:
                 state["worker_phase"] = "WAITING_OFFLINE_PHONES"
                 state["worker_phase_detail"] = (
-                    f"⏳ Włączone telefony są offline lub mają nieodebrane SMS w SMSGate ({detail_reasons or 'czekam'})..."
+                    f"⏳ Włączone telefony czekają w przerwie po timeoucie lub mają nieodebrane SMS w SMSGate ({detail_reasons or 'czekam'})..."
                 )
                 state["next_send_at"] = 0.0
             if last_phase_logged != "WAITING_OFFLINE_PHONES":
-                _log(f"⏳ Wstrzymano tymczasowo wysyłkę — {detail_reasons or 'telefony offline / kolejka SMSGate'}.")
+                _log(f"⏳ Wstrzymano tymczasowo wysyłkę — {detail_reasons or 'przerwa po timeoucie / kolejka SMSGate'}.")
                 last_phase_logged = "WAITING_OFFLINE_PHONES"
             time.sleep(3.0)
             continue
@@ -3139,6 +3146,7 @@ async def toggle_sim(request: Request):
     if changed_label:
         if new_state:
             with state_lock:
+                device_timeout_cooldown_until.pop(int(dev_id), None)
                 entry = _ensure_sim_health_entry_locked(f"{dev_id}_{slot}")
                 entry["consecutive_failures"] = 0
                 entry["auto_disabled"] = False

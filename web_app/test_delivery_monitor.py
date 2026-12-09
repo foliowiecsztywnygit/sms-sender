@@ -48,6 +48,7 @@ def isolated_samograj(tmp_path: Path, monkeypatch: pytest.MonkeyPatch):
         samograj_app.sent_numbers_set.clear()
         samograj_app.blacklist_set.clear()
         samograj_app.blacklist_meta.clear()
+        samograj_app.device_timeout_cooldown_until.clear()
         with samograj_app.state_lock:
             samograj_app.state["status"] = "PAUSED"
             samograj_app.state["csv_queue"] = ""
@@ -619,23 +620,36 @@ def test_timeout_cancel_409_no_requeue_offline_filter_and_orphan_sweep(
     assert app.state["sim_health"]["1_1"]["auto_disabled"] is True
     assert bool(app.state["sim_health"]["1_1"].get("needs_replacement")) is False
 
-    # 2. filter_responsive_sims: pomija telefon offline ORAZ telefon z >=2 wiszącymi pending_deliveries
+    # 2. filter_responsive_sims: NIE blokuje po samym offline/lastSeen, ale pomija telefon w przerwie po timeoucie ORAZ telefon z >=2 wiszącymi pending_deliveries
     app.state["devices"][0]["sims"][0]["enabled"] = True  # włącz z powrotem 1_1
     app.state["device_health"] = {
         "1": {"online": False, "checked_at": now_ts - 30.0},
         "2": {"online": True, "checked_at": now_ts - 30.0},
     }
+    app.state["pending_deliveries"] = []
+    app.device_timeout_cooldown_until.clear()
+    all_sims, _ = app.get_interleaved_sims(app.state["devices"], check_daily_limit=False)
+    # Samo online: False nie robi deadlocka dla Tel 1!
+    resp_no_deadlock, _ = app.filter_responsive_sims(all_sims, now_ts=now_ts)
+    assert any(s["device_id"] == 1 for s in resp_no_deadlock)
+
+    # Cooldown po realnym timeoucie blokuje Tel 1 do wygaśnięcia, a >=2 pendingi blokują Tel 2
+    app.device_timeout_cooldown_until[1] = now_ts + 300.0
     app.state["pending_deliveries"] = [
         {"msg_id": "p1", "device_id": 2, "queued_at": now_ts - 45.0},
         {"msg_id": "p2", "device_id": 2, "queued_at": now_ts - 50.0},
     ]
-    all_sims, _ = app.get_interleaved_sims(app.state["devices"], check_daily_limit=False)
     resp_sims, skip_reasons = app.filter_responsive_sims(all_sims, now_ts=now_ts)
     assert resp_sims == []
-    assert any("Tel 1 offline" in r for r in skip_reasons)
+    assert any("Tel 1 w 10-min przerwie po timeoucie" in r for r in skip_reasons)
     assert any("Tel 2 ma 2 nieodebranych SMS" in r for r in skip_reasons)
 
-    # Gdy Tel 2 zejdzie poniżej 2 zaległych pendingów -> pozostaje dostępny mimo że Tel 1 jest offline
+    # Po upływie cooldownu Tel 1 sam się odblokowuje bez konieczności ręcznej interwencji
+    resp_after_cooldown, _ = app.filter_responsive_sims(all_sims, now_ts=now_ts + 301.0)
+    assert any(s["device_id"] == 1 for s in resp_after_cooldown)
+    assert not any(s["device_id"] == 2 for s in resp_after_cooldown)
+
+    # Gdy Tel 2 zejdzie poniżej 2 zaległych pendingów -> również wraca
     app.state["pending_deliveries"] = [{"msg_id": "p1", "device_id": 2, "queued_at": now_ts - 45.0}]
     resp_sims2, _ = app.filter_responsive_sims(all_sims, now_ts=now_ts)
     assert all(s["device_id"] == 2 for s in resp_sims2)
