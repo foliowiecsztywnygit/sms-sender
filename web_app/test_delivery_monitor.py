@@ -453,6 +453,19 @@ def test_canary_shadow_ban_hard_fail_and_auto_discovery(
     assert app.state["sim_health"]["1_1"]["needs_replacement"] is True
     assert next(s for s in dev1["sims"] if s["slot"] == 1)["enabled"] is False
 
+    # 4. pick_canary_receiver pomija telefon offline (nawet jeśli miał VERIFIED_OK)
+    app.state["device_health"] = {
+        "1": {"online": True, "checked_at": time.time()},
+        "2": {"online": False, "checked_at": time.time()},
+    }
+    app.state["sim_phone_numbers"] = {"1_1": "+48500111222", "2_1": "+48500222333"}
+    app.state["canary_receiver_fallback"] = "+48500222333"  # przypisany do offline Tel 2 -> też pominięty
+    assert app.pick_canary_receiver(1) is None
+
+    app.state["canary_receiver_fallback"] = "+48500999888"  # zewnętrzny odbiornik online
+    picked = app.pick_canary_receiver(1)
+    assert picked is not None and picked["phone"] == "+48500999888"
+
 
 def test_sim_replacement_marking_and_1day_warmup(isolated_samograj) -> None:
     from datetime import timedelta

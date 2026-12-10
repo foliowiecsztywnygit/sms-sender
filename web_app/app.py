@@ -1911,13 +1911,18 @@ def pick_canary_receiver(sender_device_id: int) -> dict | None:
     with state_lock:
         phone_map = dict(state.get("sim_phone_numbers") or {})
         sim_health = dict(state.get("sim_health") or {})
+        dh = dict(state.get("device_health") or {})
         devs = list(state.get("devices") or [])
         fallback = normalize_blacklist_phone(str(state.get("canary_receiver_fallback") or ""))
 
     sender_phones: set[str] = set()
+    offline_phones: set[str] = set()
     candidates: list[tuple[int, dict]] = []
     for dev in devs:
         did = int(dev.get("id", 0))
+        d_info = dh.get(did) or dh.get(str(did))
+        is_dev_offline = bool(isinstance(d_info, dict) and d_info.get("checked_at") and d_info.get("online") is False)
+        is_dev_online = bool(isinstance(d_info, dict) and d_info.get("online") is True)
         for sim in dev.get("sims") or []:
             slot = int(sim.get("slot", 1))
             s_key = f"{did}_{slot}"
@@ -1927,8 +1932,13 @@ def pick_canary_receiver(sender_device_id: int) -> dict | None:
             if did == int(sender_device_id):
                 sender_phones.add(num)
                 continue
+            if is_dev_offline:
+                offline_phones.add(num)
+                continue
             sh = sim_health.get(s_key) or {}
             score = 0
+            if is_dev_online:
+                score += 10
             if sh.get("canary_status") == "VERIFIED_OK":
                 score += 4
             if sim.get("enabled"):
@@ -1941,7 +1951,7 @@ def pick_canary_receiver(sender_device_id: int) -> dict | None:
         candidates.sort(key=lambda x: x[0], reverse=True)
         return candidates[0][1]
 
-    if fallback and fallback not in sender_phones:
+    if fallback and fallback not in sender_phones and fallback not in offline_phones:
         return {"phone": fallback, "sim_key": "fallback", "device_id": 0, "slot": 0}
     return None
 
