@@ -2192,10 +2192,32 @@ def process_pending_canaries_once(now_ts: float | None = None, timeout: float = 
 
         if age >= timeout_sec:
             api_st = str(item.get("api_state") or "Pending")
-            if api_st == "Pending" and msg_id and not msg_id.startswith("local-"):
-                auth_can = _find_device_auth(int(item.get("device_id") or 0))
-                if auth_can and auth_can[0]:
-                    _cancel_smsgate_message(msg_id, auth_can, timeout=timeout)
+            dev_id_i = int(item.get("device_id") or 0)
+            slot_i = int(item.get("slot") or 1)
+            sim_key_i = f"{dev_id_i}_{slot_i}"
+            sim_label_i = str(item.get("sim_label") or f"Tel {dev_id_i} – SIM {slot_i}")
+
+            if api_st in ("Pending", "Cancelled"):
+                if api_st == "Pending" and msg_id and not msg_id.startswith("local-"):
+                    auth_can = _find_device_auth(dev_id_i)
+                    if auth_can and auth_can[0]:
+                        _cancel_smsgate_message(msg_id, auth_can, timeout=timeout)
+                item["status"] = "DEVICE_TIMEOUT"
+                item["checked_at"] = now_val
+                item["checked_at_str"] = now_pl().strftime("%H:%M:%S")
+                reason = f"Telefon nie pobrał kanarka przez {int(timeout_sec)}s (API={api_st}) — brak dowodu shadow-bana"
+                item["api_error"] = reason
+                resolved_tokens.add(token)
+                new_history.append(item)
+                with state_lock:
+                    device_timeout_cooldown_until[dev_id_i] = now_val + DEVICE_TIMEOUT_COOLDOWN_SEC
+                    entry = _ensure_sim_health_entry_locked(sim_key_i)
+                    entry["canary_status"] = "DEVICE_TIMEOUT"
+                    entry["canary_last_checked_at"] = now_val
+                    entry["canary_last_error"] = reason
+                _log(f"⏳ KANAREK TIMEOUT [CHK-{token}] na {sim_label_i}: {reason} (10-min cooldown telefonu, karta NIE wyłączona).")
+                continue
+
             item["status"] = "SHADOW_BANNED"
             item["checked_at"] = now_val
             item["checked_at_str"] = now_pl().strftime("%H:%M:%S")
@@ -2206,8 +2228,8 @@ def process_pending_canaries_once(now_ts: float | None = None, timeout: float = 
             shadow_banned += 1
             with state_lock:
                 sim_label = _disable_sim_with_canary_reason_locked(
-                    int(item.get("device_id") or 0),
-                    int(item.get("slot") or 1),
+                    dev_id_i,
+                    slot_i,
                     "SHADOW_BANNED",
                     reason,
                     now_val,

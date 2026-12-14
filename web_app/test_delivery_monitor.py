@@ -675,3 +675,67 @@ def test_timeout_cancel_409_no_requeue_offline_filter_and_orphan_sweep(
     assert "m-orphan-1" in delete_calls
     assert "+48600500999" in app.state["csv_queue"]
     assert "+48600500999" not in app.sent_numbers_set
+
+
+def test_canary_pending_timeout_does_not_trigger_false_shadow_ban(
+    isolated_samograj,
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    app = isolated_samograj
+    now_ts = time.time()
+    app.state["canary_timeout_sec"] = 75.0
+    app.state["canary_history"] = []
+    app.state["pending_canaries"] = [
+        {
+            "canary_id": "PEND1",
+            "msg_id": "m-can-pend",
+            "device_id": 1,
+            "slot": 2,
+            "sim_key": "1_2",
+            "sim_label": "Tel 1 – SIM 2",
+            "api_state": "Pending",
+            "queued_at": now_ts - 90.0,
+        },
+        {
+            "canary_id": "SENT1",
+            "msg_id": "m-can-sent",
+            "device_id": 2,
+            "slot": 1,
+            "sim_key": "2_1",
+            "sim_label": "Tel 2 – SIM 1",
+            "api_state": "Sent",
+            "queued_at": now_ts - 90.0,
+        },
+    ]
+
+    deleted_ids: list[str] = []
+
+    def fake_get(url: str, auth=None, timeout=None):
+        if url.endswith("/m-can-pend"):
+            return FakeResponse(200, {"id": "m-can-pend", "state": "Pending"})
+        if url.endswith("/m-can-sent"):
+            return FakeResponse(200, {"id": "m-can-sent", "state": "Sent"})
+        return FakeResponse(404, {})
+
+    def fake_delete(url: str, auth=None, timeout=None):
+        deleted_ids.append(url.rsplit("/", 1)[-1])
+        return FakeResponse(200, {"state": "Cancelling"})
+
+    monkeypatch.setattr(app.requests, "get", fake_get)
+    monkeypatch.setattr(app.requests, "delete", fake_delete)
+
+    res = app.process_pending_canaries_once(now_ts=now_ts)
+    assert res["shadow_banned"] == 1
+    assert "m-can-pend" in deleted_ids
+    assert "m-can-sent" not in deleted_ids
+
+    # Tel 1 SIM 2 (API=Pending): NIE wyłączony, NIE oznaczony do wymiany, tylko 10-min cooldown telefonu
+    assert app.state["devices"][0]["sims"][1]["enabled"] is True
+    assert app.state["sim_health"]["1_2"]["canary_status"] == "DEVICE_TIMEOUT"
+    assert bool(app.state["sim_health"]["1_2"].get("needs_replacement")) is False
+    assert app.device_timeout_cooldown_until.get(1, 0) > now_ts
+
+    # Tel 2 SIM 1 (API=Sent): prawdziwy SHADOW_BANNED -> wyłączony i oznaczony do wymiany
+    assert app.state["devices"][1]["sims"][0]["enabled"] is False
+    assert app.state["sim_health"]["2_1"]["canary_status"] == "SHADOW_BANNED"
+    assert app.state["sim_health"]["2_1"]["needs_replacement"] is True
