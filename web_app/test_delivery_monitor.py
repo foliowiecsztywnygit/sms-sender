@@ -739,3 +739,45 @@ def test_canary_pending_timeout_does_not_trigger_false_shadow_ban(
     assert app.state["devices"][1]["sims"][0]["enabled"] is False
     assert app.state["sim_health"]["2_1"]["canary_status"] == "SHADOW_BANNED"
     assert app.state["sim_health"]["2_1"]["needs_replacement"] is True
+
+
+def test_pick_canary_receiver_skips_no_service_and_disabled_dead_sims(isolated_samograj) -> None:
+    app = isolated_samograj
+    now_ts = time.time()
+    app.state["device_health"] = {
+        "1": {"online": True, "checked_at": now_ts},
+        "2": {"online": True, "checked_at": now_ts},
+    }
+    app.state["sim_phone_numbers"] = {
+        "1_1": "+48736295496",
+        "2_1": "+48603764788",
+        "2_2": "+48889564268",
+    }
+    app.state["devices"][1]["sims"][0]["enabled"] = False
+    app.state["devices"][1]["sims"][1]["enabled"] = True
+    app.state["sim_health"] = {
+        "2_1": {
+            "canary_status": "HARD_FAIL",
+            "needs_replacement": True,
+            "last_error": "Kanarek HARD_FAIL: RESULT_ERROR_NO_SERVICE",
+        },
+        "2_2": {
+            "canary_status": "VERIFIED_OK",
+            "needs_replacement": False,
+            "last_error": "",
+        },
+    }
+    rec = app.pick_canary_receiver(1)
+    assert rec is not None
+    assert rec["sim_key"] == "2_2"
+    assert rec["phone"] == "+48889564268"
+
+    # Jeśli wszystkie karty na Tel 2 są martwe (NO_SERVICE) -> NIE zwraca martwego numeru!
+    app.state["devices"][1]["sims"][1]["enabled"] = False
+    app.state["sim_health"]["2_2"] = {
+        "canary_status": "HARD_FAIL",
+        "needs_replacement": True,
+        "last_error": "RESULT_ERROR_NO_SERVICE",
+    }
+    app.state["canary_receiver_fallback"] = "+48736295496"
+    assert app.pick_canary_receiver(1) is None

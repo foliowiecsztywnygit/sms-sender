@@ -1936,15 +1936,28 @@ def pick_canary_receiver(sender_device_id: int) -> dict | None:
                 offline_phones.add(num)
                 continue
             sh = sim_health.get(s_key) or {}
+            err_blob = " ".join([
+                str(sh.get("last_error") or ""),
+                str(sh.get("auto_disabled_reason") or ""),
+                str(sh.get("replacement_reason") or ""),
+                str(sh.get("canary_last_error") or ""),
+            ]).upper()
+            # Nigdy nie wybieraj jako odbiorcy kanarka martwej karty bez sieci (NO_SERVICE) ani wyłączonej do wymiany / HARD_FAIL!
+            if "NO_SERVICE" in err_blob:
+                offline_phones.add(num)
+                continue
+            if not sim.get("enabled") and (sh.get("needs_replacement") or sh.get("canary_status") == "HARD_FAIL"):
+                offline_phones.add(num)
+                continue
             score = 0
             if is_dev_online:
                 score += 10
+            if sim.get("enabled"):
+                score += 6
             if sh.get("canary_status") == "VERIFIED_OK":
                 score += 4
-            if sim.get("enabled"):
-                score += 2
             if sh.get("canary_status") in ("SHADOW_BANNED", "HARD_FAIL"):
-                score -= 5
+                score -= 8
             candidates.append((score, {"phone": num, "sim_key": s_key, "device_id": did, "slot": slot}))
 
     if candidates:
