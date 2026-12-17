@@ -781,3 +781,115 @@ def test_pick_canary_receiver_skips_no_service_and_disabled_dead_sims(isolated_s
     }
     app.state["canary_receiver_fallback"] = "+48736295496"
     assert app.pick_canary_receiver(1) is None
+
+
+def test_canary_human_conversation_and_tagless_matching(
+    isolated_samograj,
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    app = isolated_samograj
+    app.state["canary_secret"] = "test-secret"
+    app.state["canary_timeout_sec"] = 120.0
+    app.state["canary_auto_reply_enabled"] = False
+    app.state["canary_threads"] = {}
+    app.state["pending_canaries"] = []
+    app.state["canary_history"] = []
+    app.state["canary_bridge_version"] = ""
+    app.state["canary_omit_tag"] = False
+    app.state["sim_phone_numbers"] = {
+        "1_1": "+48736295496",
+        "2_1": "+48889564268",
+    }
+    now_ts = time.time()
+    app.state["device_health"] = {
+        "1": {"online": True, "checked_at": now_ts},
+        "2": {"online": True, "checked_at": now_ts},
+    }
+    app.state["devices"][0]["sims"][0]["enabled"] = True
+    app.state["devices"][1]["sims"][0]["enabled"] = True
+
+    sent_payloads: list[dict] = []
+
+    def fake_send(phone, text, sim_info, skip_blacklist=False):
+        sent_payloads.append({"phone": phone, "text": text, "sim": sim_info["key"]})
+        return True, 202, "OK", f"mid-{len(sent_payloads)}"
+
+    monkeypatch.setattr(app, "send_sms_request", fake_send)
+
+    # 1. Dopóki sms-bridge nie zgłosi >= 2.2, treść jest krótka i ludzka, ale zachowuje [CHK-XXXX]
+    res_old = app.send_canary_for_sim(1, 1, target_phone="+48889564268")
+    assert res_old["status"] == "ok"
+    txt_old = res_old["canary"]["text"]
+    assert "[CHK-" in txt_old
+    assert "rezerwacj" not in txt_old.lower()
+    assert len(txt_old) < 70
+
+    # 2. Po zgłoszeniu sms-bridge 2.2 przez GET /api/canary/status?bridge=2.2-human-canary tag znika!
+    with TestClient(app.app) as client:
+        st_res = client.get("/api/canary/status?bridge=2.2-human-canary")
+        assert st_res.status_code == 200
+        assert st_res.json()["canary_tagless_active"] is True
+
+        app.state["pending_canaries"] = []
+        res_new = app.send_canary_for_sim(2, 1, target_phone="+48736295496")
+        assert res_new["status"] == "ok"
+        txt_new = res_new["canary"]["text"]
+        assert "[CHK-" not in txt_new
+        assert txt_new != txt_old.split(" [CHK-")[0]  # kolejna tura tej samej rozmowy!
+
+        # 3. Odbiór bez tagu [CHK-...] od własnego numeru -> VERIFIED_OK
+        r_in = client.post("/api/canary/inbound", json={
+            "secret": "test-secret",
+            "bridge_version": "2.2-human-canary",
+            "from_phone": "+48889564268",
+            "to_device_id": 1,
+            "to_sim": 1,
+            "text": txt_new,
+        })
+        assert r_in.status_code == 200
+        j_in = r_in.json()
+        assert j_in["is_canary"] is True
+        assert j_in["matched"] is True
+        assert app.state["sim_health"]["2_1"]["canary_status"] == "VERIFIED_OK"
+
+        # 4. Kolejna luźna odpowiedź od własnego SIM (bez pending) -> is_canary=True, is_reply=True (nie leci do Chatwoot)
+        r_rep = client.post("/api/canary/inbound", json={
+            "secret": "test-secret",
+            "from_phone": "+48736295496",
+            "to_device_id": 2,
+            "to_sim": 1,
+            "text": "Spoko, dzieki",
+        })
+        assert r_rep.status_code == 200
+        assert r_rep.json()["is_canary"] is True
+        assert r_rep.json()["is_reply"] is True
+
+        # 5. Zwykły klient (obcy numer) -> is_canary=False (leci do Chatwoot)
+        r_ext = client.post("/api/canary/inbound", json={
+            "secret": "test-secret",
+            "from_phone": "+48501000111",
+            "to_device_id": 1,
+            "to_sim": 1,
+            "text": "Spoko, dzieki",
+        })
+        assert r_ext.status_code == 200
+        assert r_ext.json()["is_canary"] is False
+
+    # 6. Auto-odpowiedź wysyła 1 krótką ludzką kwestię zwrotną bez dodawania do pending_canaries
+    app.state["pending_canaries"] = []
+    before_count = len(sent_payloads)
+    ok_sched = app._schedule_canary_human_reply(
+        reply_device_id=1,
+        reply_slot=1,
+        to_phone="+48889564268",
+        sender_sim_key="2_1",
+        delay_sec=0.0,
+    )
+    assert ok_sched is True
+    deadline = time.time() + 2.0
+    while len(sent_payloads) == before_count and time.time() < deadline:
+        time.sleep(0.05)
+    assert len(sent_payloads) == before_count + 1
+    assert "[CHK-" not in sent_payloads[-1]["text"]
+    assert sent_payloads[-1]["phone"] == "+48889564268"
+    assert app.state["pending_canaries"] == []

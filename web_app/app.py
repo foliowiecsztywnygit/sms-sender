@@ -287,6 +287,10 @@ state = {
     "canary_auto_pause_shadowban": True,
     "canary_secret": CANARY_SECRET,
     "canary_receiver_fallback": "",
+    "canary_threads": {},           # np. {"1_1__2_1": {"thread_idx": 0, "turn": 1, "updated_at": ...}}
+    "canary_bridge_version": "",    # np. "2.2-human-canary" (wykrywane automatycznie z sms-bridge)
+    "canary_omit_tag": False,       # wymusza brak [CHK-XXXX] (automatycznie włączone gdy bridge >= 2.2)
+    "canary_auto_reply_enabled": True,  # 1 opóźniona ludzka odpowiedź zwrotna po odbiorze kanarka
     "sim_phone_numbers": {},        # np. {"1_1": "+48500111222"}
     "sim_smsgate_hints": {},        # np. {"1_1": {"masked_phone": "********5496", "carrier": "*******e.pl"}}
     "pending_canaries": [],
@@ -1852,11 +1856,105 @@ def check_all_devices_health(timeout: float = 8.0) -> dict:
 # ──────────────────────────────────────────────
 # SPRAWDZARKA MIĘDZY TELEFONAMI (CANARY SHADOW-BAN DETECTOR)
 # ──────────────────────────────────────────────
-def build_canary_text(token: str) -> str:
+# Krótkie, naturalne konwersacje GSM-7 (bez polskich znaków i bez słów sprzedażowych).
+# Kolejne kanarki między tą samą parą SIM idą po następnych turach wątku.
+CANARY_CONVERSATIONS: list[tuple[str, ...]] = [
+    ("Hej, jestes juz na miejscu?", "Tak, wlasnie dojechalem", "Super, odezwij sie pozniej", "Jasne, dzieki"),
+    ("Mozesz dzis podjechac?", "Po 17 bede wolny", "Ok, to pasuje", "Do zobaczenia"),
+    ("Kupiles to co pisalem?", "Tak, mam w aucie", "Dzieki wielkie", "Spoko, nie ma sprawy"),
+    ("O ktorej sie widzimy?", "Mysle ze kolo 18", "Dobra, bede czekac", "Oki"),
+    ("Jak tam u Ciebie?", "W porzadku, troche roboty", "U mnie to samo", "Trzymaj sie"),
+    ("Dotarlo wszystko?", "Tak, wszystko ok", "Git, dzieki za info"),
+    ("Zadzwon jak bedziesz mogl", "Zaraz koncze spotkanie", "Spoko, nie pali sie"),
+    ("Widziales wiadomosc?", "Tak, zaraz odpisze", "Ok dzieki"),
+    ("Pamietasz o jutrze?", "Tak, mam zapisane", "Swietnie, to rano"),
+    ("Gdzie jestes teraz?", "Juz wracam do domu", "Dobra, jedz ostroznie"),
+    ("Masz chwile pogadac?", "Za 15 minut oddzwonie", "Pasuje, czekam"),
+    ("Wszystko zalatwione?", "Prawie, jeszcze jedna rzecz", "Ok, daj znac jak skonczysz"),
+    ("Bedziesz jutro w miescie?", "Chyba tak, po poludniu", "To mozemy wpasc na kawe", "Chetnie"),
+    ("Dzieki za wczoraj", "Nie ma za co, bylo fajnie", "Trzeba powtorzyc"),
+    ("Zostawiles klucze na stole?", "Tak, kolo wejscia", "Mam, dzieki"),
+    ("Idziemy cos zjesc?", "Za godzine moge", "Ok, to dam znac"),
+    ("Jak pogoda u Was?", "Troche pada ale ok", "U nas tez szaro"),
+    ("Wyslales juz te zdjecia?", "Zaraz siade do kompa i wysle", "Super, dzieki"),
+    ("Sprawdzisz to pozniej?", "Jasne, wieczorem zerkne", "Dzieki"),
+    ("O ktorej jutro startujesz?", "Kolo 8 rano", "Ok, powodzenia"),
+    ("Wrociles juz ze sklepu?", "Jeszcze jestem w kolejce", "Spoko, bez pospiechu"),
+    ("Pasuje Ci piatek?", "Piatek idealnie", "No to umowieni"),
+    ("Daj znac jak bedziesz gotowy", "Juz wychodze", "Ok, jestem przed domem"),
+    ("Hej, wszystko gra?", "Tak, dzieki ze pytasz", "To super"),
+]
+
+
+def _parse_version_tuple(raw: str) -> tuple[int, ...]:
+    nums = re.findall(r"\d+", str(raw or ""))
+    return tuple(int(n) for n in nums[:3]) if nums else (0,)
+
+
+def _canary_bridge_supports_tagless() -> bool:
+    if state.get("canary_omit_tag"):
+        return True
+    ver = _parse_version_tuple(str(state.get("canary_bridge_version") or ""))
+    return ver >= (2, 2)
+
+
+def _canary_pair_key(sim_key_a: str, sim_key_b: str) -> str:
+    a, b = str(sim_key_a or "").strip(), str(sim_key_b or "").strip()
+    return "__".join(sorted([a, b]))
+
+
+def _next_canary_phrase_locked(sender_key: str = "", receiver_key: str = "", now_val: float | None = None) -> tuple[str, str]:
+    """Wybiera następną krótką, ludzką kwestię dla pary kart SIM i przesuwa wątek o 1 turę."""
+    if sender_key and receiver_key and receiver_key not in ("manual", "fallback"):
+        ts = float(now_val if now_val is not None else time.time())
+        pair_key = _canary_pair_key(sender_key, receiver_key)
+        threads = state.setdefault("canary_threads", {})
+        info = threads.get(pair_key) if isinstance(threads, dict) else None
+        prev_idx = -1
+        if isinstance(info, dict):
+            prev_idx = int(info.get("thread_idx", -1))
+            turn = int(info.get("turn", 0))
+            age = ts - float(info.get("updated_at") or 0.0)
+            if 0 <= prev_idx < len(CANARY_CONVERSATIONS) and 0 <= turn < len(CANARY_CONVERSATIONS[prev_idx]) and age <= 6 * 3600:
+                phrase = CANARY_CONVERSATIONS[prev_idx][turn]
+                next_turn = turn + 1
+                if next_turn >= len(CANARY_CONVERSATIONS[prev_idx]):
+                    threads.pop(pair_key, None)
+                else:
+                    threads[pair_key] = {"thread_idx": prev_idx, "turn": next_turn, "updated_at": ts}
+                return phrase, pair_key
+        choices = [i for i in range(len(CANARY_CONVERSATIONS)) if i != prev_idx] or [0]
+        new_idx = random.choice(choices)
+        phrase = CANARY_CONVERSATIONS[new_idx][0]
+        if isinstance(threads, dict):
+            if len(CANARY_CONVERSATIONS[new_idx]) > 1:
+                threads[pair_key] = {"thread_idx": new_idx, "turn": 1, "updated_at": ts}
+            else:
+                threads.pop(pair_key, None)
+            if len(threads) > 80:
+                oldest = sorted(threads.items(), key=lambda kv: float((kv[1] or {}).get("updated_at") or 0.0))[: len(threads) - 80]
+                for ok_key, _ in oldest:
+                    threads.pop(ok_key, None)
+        return phrase, pair_key
+
+    return random.choice(CANARY_CONVERSATIONS)[0], ""
+
+
+def build_canary_text(
+    token: str,
+    *,
+    include_tag: bool = True,
+    sender_key: str = "",
+    receiver_key: str = "",
+    phrase_override: str = "",
+) -> str:
     clean_tok = re.sub(r"[^A-Z0-9]", "", str(token or "").upper())[:8] or "TEST"
-    return sanitize_gsm7(
-        f"Dzien dobry, tu Krzysztof. Zrobilem przykladowa strone z rezerwacja pokoi pod Was - podeslac link? [CHK-{clean_tok}]"
-    )
+    phrase = phrase_override.strip()
+    if not phrase:
+        with state_lock:
+            phrase, _ = _next_canary_phrase_locked(sender_key, receiver_key)
+    raw = f"{phrase} [CHK-{clean_tok}]" if include_tag else phrase
+    return sanitize_gsm7(raw)
 
 
 def _find_sim_info(device_id: int, slot: int) -> dict | None:
@@ -1961,8 +2059,9 @@ def pick_canary_receiver(sender_device_id: int) -> dict | None:
             candidates.append((score, {"phone": num, "sim_key": s_key, "device_id": did, "slot": slot}))
 
     if candidates:
-        candidates.sort(key=lambda x: x[0], reverse=True)
-        return candidates[0][1]
+        max_score = max(x[0] for x in candidates)
+        top_candidates = [x[1] for x in candidates if x[0] == max_score]
+        return random.choice(top_candidates)
 
     if fallback and fallback not in sender_phones and fallback not in offline_phones:
         return {"phone": fallback, "sim_key": "fallback", "device_id": 0, "slot": 0}
@@ -1978,6 +2077,18 @@ def send_canary_for_sim(device_id: int, slot: int, target_phone: str = "") -> di
     explicit = normalize_blacklist_phone(target_phone) if target_phone else ""
     if explicit:
         receiver = {"phone": explicit, "sim_key": "manual", "device_id": 0, "slot": 0}
+        with state_lock:
+            for k_sim, k_num in (state.get("sim_phone_numbers") or {}).items():
+                if normalize_blacklist_phone(str(k_num or "")) == explicit and "_" in str(k_sim):
+                    parts = str(k_sim).split("_", 1)
+                    if parts[0].isdigit() and parts[1].isdigit():
+                        receiver = {
+                            "phone": explicit,
+                            "sim_key": str(k_sim),
+                            "device_id": int(parts[0]),
+                            "slot": int(parts[1]),
+                        }
+                    break
     else:
         receiver = pick_canary_receiver(device_id)
 
@@ -1989,7 +2100,14 @@ def send_canary_for_sim(device_id: int, slot: int, target_phone: str = "") -> di
 
     chars = "ABCDEFGHJKLMNPQRSTUVWXYZ23456789"
     token = "".join(random.choice(chars) for _ in range(4))
-    text = build_canary_text(token)
+    receiver_key = str(receiver.get("sim_key") or "")
+    now_val = time.time()
+    with state_lock:
+        sender_phone = normalize_blacklist_phone(str((state.get("sim_phone_numbers") or {}).get(sim_info["key"]) or ""))
+        is_known_pair = bool(sender_phone) and receiver_key not in ("", "manual", "fallback")
+        include_tag = not (is_known_pair and _canary_bridge_supports_tagless())
+        phrase, pair_key = _next_canary_phrase_locked(sim_info["key"], receiver_key, now_val=now_val)
+    text = build_canary_text(token, include_tag=include_tag, phrase_override=phrase)
     ok, _, detail, msg_id = send_sms_request(receiver["phone"], text, sim_info, skip_blacklist=True)
     now_val = time.time()
 
@@ -2023,8 +2141,11 @@ def send_canary_for_sim(device_id: int, slot: int, target_phone: str = "") -> di
         "slot": int(slot),
         "sim_key": sim_info["key"],
         "sim_label": sim_info["label"],
+        "sender_phone": sender_phone,
         "to_phone": receiver["phone"],
         "to_sim_key": receiver.get("sim_key", ""),
+        "pair_key": pair_key,
+        "include_tag": include_tag,
         "text": text,
         "queued_at": now_val,
         "api_state": "Pending",
@@ -2044,8 +2165,47 @@ def send_canary_for_sim(device_id: int, slot: int, target_phone: str = "") -> di
         entry["canary_last_checked_at"] = now_val
         save_state()
 
-    _log(f"🐤 Wysłano kanarka [CHK-{token}] z {sim_info['label']} -> {receiver['phone']} (czekam na fizyczny odbiór...)")
+    tag_note = f"[CHK-{token}]" if include_tag else f"[{token}]"
+    _log(f"🐤 Wysłano kanarka {tag_note} z {sim_info['label']} -> {receiver['phone']}: \"{text}\" (czekam na odbiór...)")
     return {"status": "ok", "canary": record}
+
+
+def _schedule_canary_human_reply(
+    *,
+    reply_device_id: int,
+    reply_slot: int,
+    to_phone: str,
+    sender_sim_key: str,
+    delay_sec: float | None = None,
+) -> bool:
+    """Wysyła 1 naturalną, krótką odpowiedź zwrotną od odbiorcy kanarka (bez dodawania do pending_canaries — zero pętli)."""
+    if reply_device_id <= 0 or reply_slot <= 0 or not to_phone or not sender_sim_key:
+        return False
+    reply_sim = _find_sim_info(reply_device_id, reply_slot)
+    if not reply_sim:
+        return False
+    with state_lock:
+        phrase, _ = _next_canary_phrase_locked(reply_sim["key"], sender_sim_key)
+        save_state()
+    reply_text = sanitize_gsm7(phrase)
+    wait_s = float(delay_sec if delay_sec is not None else random.uniform(15.0, 42.0))
+
+    def _worker():
+        if wait_s > 0 and stop_event.wait(wait_s):
+            return
+        ok, _, detail, _ = send_sms_request(to_phone, reply_text, reply_sim, skip_blacklist=True)
+        if ok:
+            _log(f"💬 Kanarek-odpowiedź z {reply_sim['label']} -> {to_phone}: \"{reply_text}\"")
+        else:
+            _log(f"⚠️ Nie udało się wysłać odpowiedzi kanarka z {reply_sim['label']}: {detail}")
+
+    threading.Thread(target=_worker, daemon=True).start()
+    return True
+
+
+def _normalize_canary_text(raw: str) -> str:
+    cleaned = re.sub(r"\[CHK-[A-Z0-9]{3,12}\]", "", str(raw or ""), flags=re.IGNORECASE)
+    return re.sub(r"\s+", " ", cleaned).strip().lower()
 
 
 def handle_canary_inbound(
@@ -2056,35 +2216,85 @@ def handle_canary_inbound(
     text: str = "",
     secret: str = "",
     msg_id: str = "",
+    bridge_version: str = "",
 ) -> dict:
     raw_text = str(text or "")
+    bv = str(bridge_version or "").strip()
+    if bv:
+        with state_lock:
+            if state.get("canary_bridge_version") != bv:
+                state["canary_bridge_version"] = bv
+                save_state()
+
     m = re.search(r"\[CHK-([A-Z0-9]{3,12})\]", raw_text, re.IGNORECASE)
-    if not m:
+    clean_from = normalize_blacklist_phone(from_phone) or str(from_phone or "").strip()
+    norm_from = normalize_blacklist_phone(from_phone)
+    try:
+        to_dev_int = int(to_device_id)
+    except (ValueError, TypeError):
+        to_dev_int = 0
+    try:
+        to_sim_int = int(to_sim)
+    except (ValueError, TypeError):
+        to_sim_int = 1
+    to_key = f"{to_dev_int}_{to_sim_int}" if to_dev_int > 0 else ""
+
+    sender_sim_key = ""
+    with state_lock:
+        if norm_from:
+            for k_sim, k_num in (state.get("sim_phone_numbers") or {}).items():
+                if normalize_blacklist_phone(str(k_num or "")) == norm_from:
+                    sender_sim_key = str(k_sim)
+                    break
+
+    if not m and not sender_sim_key:
         return {"status": "ok", "is_canary": False, "matched": False}
 
     expected_secret = str(state.get("canary_secret") or CANARY_SECRET or "").strip()
     if expected_secret and secret and str(secret).strip() != expected_secret:
         return {"status": "error", "is_canary": True, "matched": False, "message": "Invalid canary secret"}
 
-    token = m.group(1).upper()
-    clean_from = normalize_blacklist_phone(from_phone) or str(from_phone or "").strip()
+    token = m.group(1).upper() if m else ""
+    norm_in_text = _normalize_canary_text(raw_text)
     now_val = time.time()
     matched_item = None
+    matched_late = False
+    should_schedule_reply = False
 
     with state_lock:
         pend = list(state.get("pending_canaries") or [])
-        still_pending: list[dict] = []
-        for it in pend:
-            if str(it.get("canary_id") or "").upper() == token and matched_item is None:
-                matched_item = dict(it)
-            else:
-                still_pending.append(it)
+        match_idx = -1
+        if token:
+            for idx, it in enumerate(pend):
+                if str(it.get("canary_id") or "").upper() == token:
+                    match_idx = idx
+                    break
+        elif sender_sim_key:
+            # Najpierw szukaj dokładnego dopasowania treści + nadawcy (i ewentualnie odbiorcy)
+            fallback_idx = -1
+            for idx, it in enumerate(pend):
+                it_sim = str(it.get("sim_key") or "")
+                it_sender = normalize_blacklist_phone(str(it.get("sender_phone") or ""))
+                if it_sim != sender_sim_key and (not norm_from or it_sender != norm_from):
+                    continue
+                it_to = str(it.get("to_sim_key") or "")
+                if to_key and it_to not in ("", "manual", "fallback", to_key):
+                    continue
+                if _normalize_canary_text(str(it.get("text") or "")) == norm_in_text:
+                    match_idx = idx
+                    break
+                if fallback_idx == -1:
+                    fallback_idx = idx
+            if match_idx == -1:
+                match_idx = fallback_idx
 
-        if matched_item is not None:
-            state["pending_canaries"] = still_pending
+        if match_idx >= 0:
+            matched_item = dict(pend.pop(match_idx))
+            state["pending_canaries"] = pend
+            if not token:
+                token = str(matched_item.get("canary_id") or "HUMAN")
             latency = round(max(0.1, now_val - float(matched_item.get("queued_at") or now_val)), 1)
             sim_key = str(matched_item.get("sim_key") or "")
-            sim_label = str(matched_item.get("sim_label") or sim_key)
             matched_item["status"] = "VERIFIED_OK"
             matched_item["latency_sec"] = latency
             matched_item["checked_at"] = now_val
@@ -2110,12 +2320,34 @@ def handle_canary_inbound(
                     nums = state.setdefault("sim_phone_numbers", {})
                     if isinstance(nums, dict):
                         nums[sim_key] = clean_from
+
+            if (
+                state.get("canary_auto_reply_enabled", True)
+                and _canary_bridge_supports_tagless()
+                and to_dev_int > 0
+                and norm_from
+                and sim_key
+                and str(to_dev_int) != sim_key.split("_", 1)[0]
+                and not matched_item.get("is_reply")
+            ):
+                should_schedule_reply = True
             save_state()
         else:
             # Jeśli kanarek przyszedł po timeoutcie, zaktualizuj historię jeśli istnieje
             hist = state.get("canary_history") or []
-            for h in hist:
-                if str(h.get("canary_id") or "").upper() == token:
+            for h in reversed(hist):
+                by_tok = bool(token) and str(h.get("canary_id") or "").upper() == token
+                by_human = (
+                    not token
+                    and bool(sender_sim_key)
+                    and str(h.get("sim_key") or "") == sender_sim_key
+                    and str(h.get("status") or "") in ("SHADOW_BANNED", "DEVICE_TIMEOUT", "WAITING")
+                    and (now_val - float(h.get("queued_at") or 0.0)) <= 15 * 60
+                    and _normalize_canary_text(str(h.get("text") or "")) == norm_in_text
+                )
+                if by_tok or by_human:
+                    if not token:
+                        token = str(h.get("canary_id") or "HUMAN")
                     h["status"] = "VERIFIED_LATE"
                     h["latency_sec"] = round(max(0.1, now_val - float(h.get("queued_at") or now_val)), 1)
                     s_key = str(h.get("sim_key") or "")
@@ -2129,11 +2361,19 @@ def handle_canary_inbound(
                             state.setdefault("sim_phone_numbers", {})[s_key] = clean_from
                     save_state()
                     matched_item = h
+                    matched_late = True
                     break
 
     if matched_item is not None:
+        if should_schedule_reply and not matched_late:
+            _schedule_canary_human_reply(
+                reply_device_id=to_dev_int,
+                reply_slot=to_sim_int,
+                to_phone=clean_from,
+                sender_sim_key=str(matched_item.get("sim_key") or ""),
+            )
         _log(
-            f"✅ KANAREK OK [CHK-{token}]: {matched_item.get('sim_label')} ({clean_from or '?'}) "
+            f"✅ KANAREK OK [{token}]: {matched_item.get('sim_label')} ({clean_from or '?'}) "
             f"fizycznie dotarł na Tel {to_device_id} SIM {to_sim} w {matched_item.get('latency_sec')}s!"
         )
         return {
@@ -2142,6 +2382,16 @@ def handle_canary_inbound(
             "matched": True,
             "canary_id": token,
             "discovered_phone": clean_from,
+        }
+
+    if sender_sim_key:
+        _log(f"💬 Odebrano wewnętrzną odpowiedź kanarka od {sender_sim_key} ({clean_from}) na Tel {to_device_id} SIM {to_sim} (pominięto w Chatwoot).")
+        return {
+            "status": "ok",
+            "is_canary": True,
+            "matched": False,
+            "is_reply": True,
+            "from_sim_key": sender_sim_key,
         }
 
     return {"status": "ok", "is_canary": True, "matched": False, "canary_id": token}
@@ -3087,6 +3337,10 @@ async def save_config(request: Request):
         if "canary_receiver_fallback" in data:
             raw_fb = str(data["canary_receiver_fallback"] or "").strip()
             state["canary_receiver_fallback"] = (normalize_blacklist_phone(raw_fb) or raw_fb) if raw_fb else ""
+        if "canary_omit_tag" in data:
+            state["canary_omit_tag"] = bool(data["canary_omit_tag"])
+        if "canary_auto_reply_enabled" in data:
+            state["canary_auto_reply_enabled"] = bool(data["canary_auto_reply_enabled"])
 
     save_state()
     return {"status": "ok"}
@@ -3749,26 +4003,38 @@ async def api_canary_inbound(request: Request):
         text=str(data.get("text") or ""),
         secret=str(data.get("secret") or ""),
         msg_id=str(data.get("msg_id") or ""),
+        bridge_version=str(data.get("bridge_version") or ""),
     )
     return res
 
 
 @app.get("/api/canary/status")
-async def api_canary_status():
+async def api_canary_status(request: Request):
+    bridge_q = str(request.query_params.get("bridge") or "").strip()
+    changed = False
     with state_lock:
-        return {
+        if bridge_q and state.get("canary_bridge_version") != bridge_q:
+            state["canary_bridge_version"] = bridge_q
+            changed = True
+        payload = {
             "status": "ok",
             "canary_enabled": state.get("canary_enabled", True),
             "canary_interval_sms": state.get("canary_interval_sms", CANARY_DEFAULT_INTERVAL_SMS),
             "canary_timeout_sec": state.get("canary_timeout_sec", CANARY_DEFAULT_TIMEOUT_SEC),
             "canary_auto_pause_shadowban": state.get("canary_auto_pause_shadowban", True),
             "canary_receiver_fallback": state.get("canary_receiver_fallback", ""),
+            "canary_bridge_version": state.get("canary_bridge_version", ""),
+            "canary_tagless_active": _canary_bridge_supports_tagless(),
+            "canary_auto_reply_enabled": state.get("canary_auto_reply_enabled", True),
             "sim_phone_numbers": state.get("sim_phone_numbers", {}),
             "sim_smsgate_hints": state.get("sim_smsgate_hints", {}),
             "sim_health": state.get("sim_health", {}),
             "pending_canaries": state.get("pending_canaries", []),
             "canary_history": list(reversed((state.get("canary_history") or [])[-30:])),
         }
+    if changed:
+        save_state()
+    return payload
 
 
 @app.post("/api/canary/run")
